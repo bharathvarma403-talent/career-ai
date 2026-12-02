@@ -8,7 +8,6 @@ import {
   AlertCircle,
   ChevronRight,
   Sparkles,
-  Zap,
   Target,
   MessageSquare
 } from 'lucide-react'

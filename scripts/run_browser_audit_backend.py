@@ -16,6 +16,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="careerai-browser-audit-") as directory:
         os.environ.update({
             "PYTHON_DOTENV_DISABLED": "1",
+            "APP_ENV": "development",
             "DATABASE_URL": "sqlite:///" + (Path(directory) / "test.db").as_posix(),
             "SECRET_KEY": "browser-audit-only-" + "a" * 48,
             "GEMINI_API_KEY": "",

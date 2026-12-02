@@ -22,21 +22,20 @@ interface GoogleIdentity {
 declare global {
   interface Window { google?: { accounts?: { id?: GoogleIdentity } } }
 }
-export const GOOGLE_CLIENT_ID: string = import.meta.env.VITE_GOOGLE_CLIENT_ID || ''
+const GOOGLE_CLIENT_ID: string = import.meta.env.VITE_GOOGLE_CLIENT_ID || ''
 
 export default function GoogleAuthButton({ onSuccess, onError, label = 'Continue with Google' }: GoogleAuthButtonProps) {
   const navigate = useNavigate()
   const container = useRef<HTMLDivElement>(null)
   const callbacks = useRef({ onSuccess, onError, navigate })
-  callbacks.current = { onSuccess, onError, navigate }
+  useEffect(() => { callbacks.current = { onSuccess, onError, navigate } }, [onSuccess, onError, navigate])
   const [loading, setLoading] = useState(false)
   const [ready, setReady] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(GOOGLE_CLIENT_ID ? null : 'Google sign-in is not configured. Please sign in with email.')
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     if (!GOOGLE_CLIENT_ID) {
-      setError('Google sign-in is not configured. Please sign in with email.')
       return
     }
     let active = true

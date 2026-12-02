@@ -243,7 +243,7 @@ export default function Dashboard() {
                   </div>
                   <div className="flex items-center gap-2 text-[11px] text-zinc-400 mt-0.5">
                     <Clock className="w-3 h-3" />
-                    <span>Uploaded {new Date(resumes[0].created_at || Date.now()).toLocaleDateString()}</span>
+                    <span>Uploaded {resumes[0].created_at ? new Date(resumes[0].created_at).toLocaleDateString() : 'date unavailable'}</span>
                   </div>
                 </div>
 

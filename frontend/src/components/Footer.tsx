@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom'
+const copyrightYear = new Date().getFullYear()
 
 export default function Footer() {
   const token = localStorage.getItem('token')
@@ -56,7 +57,7 @@ export default function Footer() {
 
           {/* Copyright */}
           <div className="text-[11px] text-zinc-600 sm:text-right">
-            © {new Date().getFullYear()} CareerAI. All rights reserved.
+            © {copyrightYear} CareerAI. All rights reserved.
           </div>
         </div>
       </div>
