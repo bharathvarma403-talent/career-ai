@@ -9,6 +9,7 @@ import sys
 import os
 import io
 import unittest
+from unittest.mock import Mock, patch
 from datetime import datetime
 
 # Add project root to sys.path
@@ -85,16 +86,12 @@ class TestCareerAIFullSuite(unittest.TestCase):
         self.assertEqual(ctx.exception.status_code, 401)
 
     def test_06b_google_auth(self):
-        """Verify Google auth endpoint creates or logs in a user with valid token."""
-        google_data = GoogleAuthRequest(email=f"google_{self.test_email}", name="Google Tester")
-        res = main.google_auth(google_data, db=self.db)
-        self.assertEqual(res.email, f"google_{self.test_email}")
-        self.assertIsNotNone(res.access_token)
-        # Clean up this test user later
-        cleanup_user = self.db.query(User).filter(User.id == res.user_id).first()
-        if cleanup_user:
-            self.db.delete(cleanup_user)
-            self.db.commit()
+        """Email/name alone must never grant a session (approved correction 1)."""
+        from fastapi.testclient import TestClient
+        with TestClient(main.app, raise_server_exceptions=False) as client:
+            response = client.post("/api/auth/google", json={"email": self.test_email, "name": "Google Tester"})
+        self.assertIn(response.status_code, (401, 403))
+        self.assertNotIn("access_token", response.json())
 
     def test_07_token_auth_and_get_user(self):
         """Verify get_current_user correctly resolves user from valid JWT token."""
@@ -168,12 +165,18 @@ class TestCareerAIFullSuite(unittest.TestCase):
         conv = main.create_chat_conversation(current_user=current_user, db=self.db)
         self.assertIsNotNone(conv.id)
 
-        msg = main.send_message(
-            conversation_id=conv.id,
-            message_data=ChatMessageCreate(role="user", content="What certifications should I pursue for a Cloud Engineer?"),
-            current_user=current_user,
-            db=self.db
-        )
+        reply = "Provider test response: pursue a cloud certification with practical projects."
+        provider = Mock(status_code=200)
+        provider.json.return_value = {"candidates": [{"content": {"parts": [{"text": reply}]}}]}
+        with patch.object(main, "GEMINI_API_KEY", "synthetic-test-key"), patch("requests.post", return_value=provider) as send:
+            msg = main.send_message(
+                conversation_id=conv.id,
+                message_data=ChatMessageCreate(content="What certifications should I pursue for a Cloud Engineer?"),
+                current_user=current_user,
+                db=self.db
+            )
+        send.assert_called_once()
+        self.assertEqual(msg.content, reply)
         self.assertEqual(msg.role, "assistant")
         self.assertTrue(len(msg.content) > 10)
 
@@ -219,7 +222,7 @@ class TestCareerAIFullSuite(unittest.TestCase):
         )
         with self.assertRaises(HTTPException) as ctx:
             main.upload_resume(file=upload, current_user=current_user, db=self.db)
-        self.assertEqual(ctx.exception.status_code, 400)
+        self.assertEqual(ctx.exception.status_code, 415)
 
     def test_18_resume_upload_empty_file(self):
         """Verify upload rejection for 0-byte empty file."""
@@ -231,7 +234,7 @@ class TestCareerAIFullSuite(unittest.TestCase):
         )
         with self.assertRaises(HTTPException) as ctx:
             main.upload_resume(file=upload, current_user=current_user, db=self.db)
-        self.assertEqual(ctx.exception.status_code, 400)
+        self.assertEqual(ctx.exception.status_code, 422)
 
     def test_19_empty_profile_no_fabricated_skills(self):
         """CA-001 Regression: Verify empty profile has 0 technical skills and no fabricated skills."""
