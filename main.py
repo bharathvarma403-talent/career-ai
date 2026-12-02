@@ -17,6 +17,7 @@ from fastapi import FastAPI, HTTPException, Depends, UploadFile, File, Query, Re
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from backend.google_identity import verify_google_identity, InvalidGoogleIdentity, GoogleIdentityUnavailable
+from backend.schemas import AnalysisPayload
 from fastapi.security import OAuth2PasswordBearer
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -412,7 +413,7 @@ def upload_resume(
     # Analyze resume
     try:
         api_key = GEMINI_API_KEY or os.getenv("GEMINI_API_KEY")
-        analysis_result = analyze_resume_file(saved_file_path, api_key)
+        analysis_result = AnalysisPayload.model_validate(analyze_resume_file(saved_file_path, api_key)).model_dump()
         
         analysis = ResumeAnalysis(
             user_id=current_user.id,
@@ -425,6 +426,8 @@ def upload_resume(
             suggestions=analysis_result.get("suggestions"),
             improved_bullets=analysis_result.get("improved_bullets"),
             section_assessment=analysis_result.get("section_assessment"),
+            source=analysis_result["source"],
+            disclaimer=analysis_result["disclaimer"],
         )
         db.add(analysis)
         db.commit()
@@ -452,6 +455,13 @@ def upload_resume(
         db.commit()
     
     return resume
+
+@app.get("/api/resumes", response_model=List[ResumeResponse])
+def list_resumes(offset: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=100),
+                 current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return db.query(Resume).filter(Resume.user_id == current_user.id).order_by(
+        Resume.created_at.desc(), Resume.id.desc()).offset(offset).limit(limit).all()
+
 
 @app.get("/api/resumes/{resume_id}/analysis", response_model=ResumeAnalysisResponse)
 def get_resume_analysis(

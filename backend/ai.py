@@ -17,6 +17,7 @@ import logging
 import requests
 from typing import Optional, Dict, List, Any
 from backend.config import GEMINI_MODEL
+from backend.schemas import AnalysisPayload
 
 logger = logging.getLogger(__name__)
 
@@ -198,6 +199,7 @@ def analyze_resume_ai(
                 raw_json = data["candidates"][0]["content"]["parts"][0]["text"]
                 result = json.loads(raw_json)
                 result = validate_analysis_output(result, text)
+                result["source"] = "gemini"
                 if "disclaimer" not in result:
                     result["disclaimer"] = (
                         "Note: This resume score is an indicative assessment based on "
@@ -206,14 +208,17 @@ def analyze_resume_ai(
                     )
                 return result
         except Exception as e:
-            logger.warning(f"Gemini REST direct call failed: {e}. Attempting fallback.")
+            logger.warning("Gemini analysis unavailable; using labelled rule-based assessment")
 
     # 2. SDK call if google.generativeai is installed
     if model:
         try:
             response = model.generate_content(prompt, request_options={"timeout": 6.0})
             result = json.loads(response.text)
-            return validate_analysis_output(result, text)
+            result = validate_analysis_output(result, text)
+            result["source"] = "gemini"
+            result["disclaimer"] = "AI assessment; verify suggestions against your experience. Scores are indicative."
+            return result
         except Exception:
             pass
 
@@ -426,7 +431,7 @@ def build_fallback_analysis(text: str) -> Dict[str, Any]:
             # Simple improvement: add a verb at the start if missing
             if not any(line.startswith(verb) for verb in ["managed", "created", "developed", "led", "achieved"]):
                 improved = f"Enhanced: {line}"
-                improved_bullets.append(improved)
+                improved_bullets.append({"original": line, "rewritten": improved})
     
     # Populate section assessment and scores
     section_assessment = {}
@@ -464,6 +469,7 @@ def build_fallback_analysis(text: str) -> Dict[str, Any]:
         "suggestions": "; ".join(suggestions) if suggestions else "Review for improvements",
         "improved_bullets": improved_bullets[:5],
         "section_assessment": section_assessment,
+        "source": "fallback",
         "disclaimer": (
             "Note: This analysis was generated using rule-based assessment. "
             "For deep generative feedback, ensure an active Gemini API key is configured."
@@ -514,4 +520,4 @@ def analyze_resume_file(
     # Ensure text was actually extracted from (not invented)
     # The AI should only reference text that was actually extracted
     
-    return result
+    return AnalysisPayload.model_validate(result).model_dump()

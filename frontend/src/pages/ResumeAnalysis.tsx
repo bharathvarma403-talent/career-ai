@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { apiRequest, errorMessage } from '../lib/api'
 import { useParams, Link } from 'react-router-dom'
 import {
   AlertTriangle,
@@ -20,6 +21,8 @@ interface Issue {
 }
 
 interface AnalysisData {
+  source: 'gemini' | 'fallback'
+  disclaimer: string
   id?: number
   resume_id: number
   overall_score: number
@@ -33,122 +36,53 @@ interface AnalysisData {
   strengths?: string[]
 }
 
-const SAMPLE_ANALYSIS: AnalysisData = {
-  resume_id: 1,
-  overall_score: 78,
-  formatting_score: 85,
-  impact_score: 70,
-  experience_score: 80,
-  skills_score: 75,
-  section_assessment: {
-    contact_info: { present: true, quality: 'good' },
-    summary: { present: true, quality: 'needs_quantification' },
-    work_experience: { present: true, quality: 'strong_bullets' },
-    education: { present: true, quality: 'good' },
-    skills: { present: true, quality: 'comprehensive' },
-    projects: { present: true, quality: 'good' }
-  },
-  bullet_rewrites: [
-    {
-      original: 'Worked on backend APIs and helped improve database performance.',
-      rewritten:
-        'Architected 8 asynchronous FastAPI REST endpoints and optimized PostgreSQL indexing, reducing p95 latency by 34%.'
-    },
-    {
-      original: 'Responsible for leading daily standups and team sprint features.',
-      rewritten:
-        'Facilitated sprint planning and standups for 5 engineers, delivering 4 core feature releases on schedule.'
-    },
-    {
-      original: 'Created machine learning models to classify customer feedback.',
-      rewritten:
-        'Trained and deployed fine-tuned transformer classification pipelines, achieving 92.4% accuracy across 50,000 monthly tickets.'
-    }
-  ],
-  issues: [
-    {
-      category: 'Impact Metrics',
-      severity: 'high',
-      description: 'Work experience bullets lack quantified business outcomes and scale metrics.',
-      recommendation: 'Use the XYZ formula: Accomplished [X], as measured by [Y], by doing [Z].'
-    },
-    {
-      category: 'Action Verbs',
-      severity: 'medium',
-      description: 'Multiple bullets begin with passive phrases like "Responsible for" or "Assisted with".',
-      recommendation: 'Replace passive verbs with high-impact engineering verbs such as "Engineered", "Architected", or "Spearheaded".'
-    },
-    {
-      category: 'ATS Keyword Density',
-      severity: 'medium',
-      description: 'Key distributed systems and cloud primitives are mentioned only once.',
-      recommendation: 'Integrate skills like Docker, Kubernetes, and PostgreSQL directly into project descriptions.'
-    }
-  ],
-  strengths: [
-    'Clean single-column ATS readable format',
-    'Clear reverse-chronological experience hierarchy',
-    'Strong balance of technical stack and practical tooling'
-  ]
-}
-
 export default function ResumeAnalysis() {
   const { resumeId } = useParams<{ resumeId: string }>()
   const [analysis, setAnalysis] = useState<AnalysisData | null>(null)
   const [loading, setLoading] = useState(true)
   const [severityFilter, setSeverityFilter] = useState<'all' | 'high' | 'medium'>('all')
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null)
-  const [isDemo, setIsDemo] = useState(false)
+  const [error, setError] = useState('')
+  const [attempt, setAttempt] = useState(0)
 
   const token = localStorage.getItem('token')
 
   useEffect(() => {
-    async function fetchAnalysis() {
-      if (!resumeId) {
-        setAnalysis(SAMPLE_ANALYSIS)
-        setIsDemo(true)
-        setLoading(false)
-        return
-      }
-
+    let active = true
+    async function load() {
+      setLoading(true)
+      setError('')
       try {
-        const res = await fetch(`/api/resumes/${resumeId}/analysis`, {
-          headers: {
-            Authorization: `Bearer ${token}`
-          }
+        const data = await apiRequest<{
+          id: number; overall_score: number; source: 'gemini' | 'fallback'; disclaimer: string
+          section_scores: Record<string, number> | null
+          section_assessment: Record<string, { completeness: string }> | null
+          improved_bullets: Array<{ original: string; rewritten: string }> | null
+          detected_mistakes: Array<{ category: string; severity: string; message: string; suggestion: string }> | null
+          strengths: string | null
+        }>(`/api/resumes/${resumeId}/analysis`)
+        if (!data || typeof data.overall_score !== 'number' || !['gemini', 'fallback'].includes(data.source)) {
+          throw new Error('The server returned an invalid analysis. Please retry.')
+        }
+        if (active) setAnalysis({
+          id: data.id, resume_id: Number(resumeId), overall_score: data.overall_score,
+          source: data.source, disclaimer: data.disclaimer,
+          formatting_score: data.section_scores?.contact_info,
+          impact_score: data.section_scores?.projects,
+          experience_score: data.section_scores?.work_experience,
+          skills_score: data.section_scores?.skills,
+          section_assessment: Object.fromEntries(Object.entries(data.section_assessment || {}).map(([name, section]) => [name, { present: section.completeness !== 'missing' }])),
+          bullet_rewrites: data.improved_bullets || [],
+          issues: (data.detected_mistakes || []).map(issue => ({ category: issue.category, severity: issue.severity, description: issue.message, recommendation: issue.suggestion })),
+          strengths: data.strengths ? [data.strengths] : []
         })
-
-        if (!res.ok) {
-          setAnalysis(SAMPLE_ANALYSIS)
-          setIsDemo(true)
-          return
-        }
-
-        let data: any = null
-        try {
-          const text = await res.text()
-          data = text ? JSON.parse(text) : null
-        } catch {
-          data = null
-        }
-
-        if (data && typeof data.overall_score === 'number') {
-          setAnalysis(data)
-          setIsDemo(false)
-        } else {
-          setAnalysis(SAMPLE_ANALYSIS)
-          setIsDemo(true)
-        }
-      } catch {
-        setAnalysis(SAMPLE_ANALYSIS)
-        setIsDemo(true)
-      } finally {
-        setLoading(false)
-      }
+      } catch (failure) {
+        if (active) { setAnalysis(null); setError(errorMessage(failure)) }
+      } finally { if (active) setLoading(false) }
     }
-
-    fetchAnalysis()
-  }, [resumeId, token])
+    void load()
+    return () => { active = false }
+  }, [resumeId, token, attempt])
 
   const copyToClipboard = (text: string, index: number) => {
     navigator.clipboard.writeText(text)
@@ -165,17 +99,17 @@ export default function ResumeAnalysis() {
     )
   }
 
-  const currentAnalysis = analysis || SAMPLE_ANALYSIS
-  const score = currentAnalysis.overall_score || 78
+  if (error || !analysis) return <div className="max-w-3xl mx-auto p-8"><p role="alert">{error || 'Analysis unavailable.'}</p><button onClick={() => setAttempt(value => value + 1)}>Retry</button></div>
+
+  const currentAnalysis = analysis
+  const score = currentAnalysis.overall_score
   const issuesList = currentAnalysis.issues || []
   const filteredIssues = issuesList.filter((issue) => {
     if (severityFilter === 'all') return true
     return issue.severity?.toLowerCase() === severityFilter
   })
 
-  const rewrites = currentAnalysis.bullet_rewrites && currentAnalysis.bullet_rewrites.length > 0
-    ? currentAnalysis.bullet_rewrites
-    : SAMPLE_ANALYSIS.bullet_rewrites!
+  const rewrites = currentAnalysis.bullet_rewrites || []
 
   return (
     <div className="relative min-h-[calc(100vh-56px)] bg-[#090A0D] overflow-hidden">
@@ -194,15 +128,15 @@ export default function ResumeAnalysis() {
               </Link>
               <span>/</span>
               <span>Audit #{resumeId || '1'}</span>
-              {isDemo && (
+              {currentAnalysis.source === 'fallback' && (
                 <span className="px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-400 border border-blue-500/20 text-[10px]">
-                  Sample Audit
+                  Rule-based assessment
                 </span>
               )}
             </div>
             <h1 className="text-xl font-bold text-white mt-1">Resume Diagnostic</h1>
             <p className="text-xs text-zinc-400 mt-0.5">
-              Target analysis for <span className="text-zinc-200 font-medium">{localStorage.getItem('last_uploaded_filename') || 'Software_Engineering_Resume.pdf'}</span>
+              Target analysis for <span className="text-zinc-200 font-medium">{'Uploaded resume'}</span>
             </p>
           </div>
 
@@ -224,6 +158,7 @@ export default function ResumeAnalysis() {
           </div>
         </div>
 
+        <p className="text-xs text-zinc-400">{currentAnalysis.disclaimer}</p>
         {/* Score Overview */}
         <div className="surface-panel p-5 space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-5 gap-4 items-center">
@@ -234,10 +169,10 @@ export default function ResumeAnalysis() {
 
             <div className="sm:col-span-4 grid grid-cols-2 sm:grid-cols-4 gap-2.5">
               {[
-                { label: 'Formatting', score: currentAnalysis.formatting_score ?? 85 },
-                { label: 'Impact Metrics', score: currentAnalysis.impact_score ?? 70 },
-                { label: 'Experience', score: currentAnalysis.experience_score ?? 80 },
-                { label: 'Skills Coverage', score: currentAnalysis.skills_score ?? 75 }
+                { label: 'Formatting', score: currentAnalysis.formatting_score ?? 0 },
+                { label: 'Impact Metrics', score: currentAnalysis.impact_score ?? 0 },
+                { label: 'Experience', score: currentAnalysis.experience_score ?? 0 },
+                { label: 'Skills Coverage', score: currentAnalysis.skills_score ?? 0 }
               ].map((dim) => (
                 <div key={dim.label} className="p-2.5 rounded bg-[#0E0F12] border border-[#202227] space-y-1">
                   <div className="flex items-center justify-between text-[11px]">

@@ -92,6 +92,8 @@ class ResumeAnalysis(Base):
     suggestions = Column(Text, nullable=True)
     improved_bullets = Column(JSON, nullable=True)  # List of improved bullet points
     section_assessment = Column(JSON, nullable=True)
+    source = Column(String(20), nullable=False, default="fallback")
+    disclaimer = Column(Text, nullable=False, default="Rule-based assessment; scores are indicative, not hiring guarantees.")
     created_at = Column(DateTime, default=datetime.utcnow)
 
     # Relationships

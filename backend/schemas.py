@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field, EmailStr, ConfigDict, field_validator
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Literal
 from datetime import datetime
 
 
@@ -124,8 +124,7 @@ class ResumeResponse(BaseModel):
         from_attributes = True
 
 
-class ResumeAnalysisResponse(BaseModel):
-    id: int
+class AnalysisPayload(BaseModel):
     overall_score: Optional[float] = None
     section_scores: Optional[Dict[str, float]] = None
     detected_mistakes: Optional[List[Dict[str, Any]]] = None
@@ -134,6 +133,21 @@ class ResumeAnalysisResponse(BaseModel):
     suggestions: Optional[str] = None
     improved_bullets: Optional[List[Dict[str, Any]]] = None
     section_assessment: Optional[Dict[str, Any]] = None
+    source: Literal["gemini", "fallback"] = "fallback"
+    disclaimer: str = "Rule-based assessment; scores are indicative, not hiring guarantees."
+
+    @field_validator("improved_bullets", mode="before")
+    @classmethod
+    def canonical_bullets(cls, bullets):
+        if bullets is None:
+            return []
+        if not isinstance(bullets, list):
+            raise ValueError("Bullet rewrites must be a list")
+        return [{"original": "", "rewritten": item} if isinstance(item, str) else item for item in bullets]
+
+
+class ResumeAnalysisResponse(AnalysisPayload):
+    id: int
     created_at: datetime
 
     class Config:
