@@ -6,6 +6,8 @@ AI-powered career guidance and resume feedback chatbot backend.
 
 import os
 import uuid
+import tempfile
+from pathlib import Path
 import logging
 import json
 import secrets
@@ -18,9 +20,12 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from backend.google_identity import verify_google_identity, InvalidGoogleIdentity, GoogleIdentityUnavailable
 from backend.schemas import AnalysisPayload
+from backend.config import CORS_ORIGINS
 from fastapi.security import OAuth2PasswordBearer
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
+from backend.storage import get_storage, StorageUnavailable
+from backend.uploads import read_validated_upload
 from sqlalchemy.orm import Session
 from pydantic import EmailStr
 import jwt
@@ -70,7 +75,7 @@ async def invalid_auth_input(request: Request, exc: RequestValidationError):
 # CORS configuration
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173", "*"],
+    allow_origins=CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -354,39 +359,21 @@ def upload_resume(
     db: Session = Depends(get_db)
 ):
     """Upload a resume file and trigger analysis."""
-    if not file.filename or not validate_file_type(file.filename):
-        raise HTTPException(
-            status_code=status_codes.HTTP_400_BAD_REQUEST,
-            detail="Invalid file type. Only PDF and DOCX files are allowed."
-        )
-    
-    content = file.file.read()
-    if len(content) > 10 * 1024 * 1024:
-        raise HTTPException(
-            status_code=status_codes.HTTP_400_BAD_REQUEST,
-            detail="File too large. Maximum size is 10MB."
-        )
-    
-    if len(content) == 0:
-        raise HTTPException(
-            status_code=status_codes.HTTP_400_BAD_REQUEST,
-            detail="Uploaded file is empty."
-        )
-    
-    # Save file permanently to uploads directory
-    os.makedirs(str(UPLOAD_DIR), exist_ok=True)
-    file_ext = file.filename.rsplit(".", 1)[-1].lower() if "." in file.filename else "unknown"
+    original_name, file_ext, content = read_validated_upload(file)
     secure_filename = f"{uuid.uuid4().hex}.{file_ext}"
-    saved_file_path = str(UPLOAD_DIR / secure_filename)
-    
-    with open(saved_file_path, "wb") as f:
-        f.write(content)
-    
+    media_type = 'application/pdf' if file_ext == 'pdf' else 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    storage = get_storage()
+    key = f"{current_user.id}/{secure_filename}"
+    try:
+        saved_file_path = storage.put(key, content, media_type)
+    except StorageUnavailable:
+        raise HTTPException(503, 'Resume storage unavailable. Please retry.') from None
+
     # Create resume record with valid file_path
     resume = Resume(
         user_id=current_user.id,
         filename=secure_filename,
-        original_name=file.filename,
+        original_name=original_name,
         file_path=saved_file_path,
         file_type=file_ext,
         file_size=len(content),
@@ -399,7 +386,10 @@ def upload_resume(
     # Analyze resume
     try:
         api_key = GEMINI_API_KEY or os.getenv("GEMINI_API_KEY")
-        analysis_result = AnalysisPayload.model_validate(analyze_resume_file(saved_file_path, api_key)).model_dump()
+        with tempfile.TemporaryDirectory(prefix='careerai-analysis-') as directory:
+            analysis_path = Path(directory) / secure_filename
+            analysis_path.write_bytes(content)
+            analysis_result = AnalysisPayload.model_validate(analyze_resume_file(str(analysis_path), api_key)).model_dump()
         
         analysis = ResumeAnalysis(
             user_id=current_user.id,
@@ -436,11 +426,26 @@ def upload_resume(
         db.refresh(resume)
         
     except Exception as e:
-        logger.error(f"Error analyzing resume: {str(e)}")
+        logger.error("Resume analysis failed")
+        db.rollback()
         resume.status = "error"
         db.commit()
+        raise HTTPException(503, "Resume analysis unavailable. Please retry.") from None
     
     return resume
+
+@app.get("/api/resumes/{resume_id}/download")
+def download_resume(resume_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    resume = db.query(Resume).filter(Resume.id == resume_id, Resume.user_id == current_user.id).first()
+    if not resume:
+        raise HTTPException(404, 'Resume not found')
+    try:
+        content = get_storage().get(resume.file_path)
+    except StorageUnavailable:
+        raise HTTPException(503, 'Resume download unavailable. Please retry.') from None
+    return Response(content, media_type='application/pdf' if resume.file_type == 'pdf' else 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                    headers={'Content-Disposition': f'attachment; filename="{resume.filename}"', 'Cache-Control': 'private, no-store'})
+
 
 @app.get("/api/resumes", response_model=List[ResumeResponse])
 def list_resumes(offset: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=100),

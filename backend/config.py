@@ -1,55 +1,49 @@
+"""Configuration errors contain names, never secret values."""
 import os
+import secrets
 from pathlib import Path
 from dotenv import load_dotenv
-
-# Base directory
 BACKEND_DIR = Path(__file__).resolve().parent
 BASE_DIR = BACKEND_DIR.parent
+load_dotenv(BACKEND_DIR / '.env')
+load_dotenv(BASE_DIR / '.env')
+APP_ENV = os.getenv('APP_ENV', 'development').strip().lower()
+if APP_ENV not in ('development', 'staging', 'production'):
+    raise ValueError('Invalid APP_ENV')
+DEBUG = os.getenv('DEBUG', 'false').lower() == 'true'
+IS_VERCEL = os.getenv('VERCEL') == '1'
+SECRET_KEY = os.getenv('SECRET_KEY', '')
+if APP_ENV != 'development' and (len(SECRET_KEY.encode()) < 32 or SECRET_KEY == 'change-this-in-production'):
+    raise ValueError('SECRET_KEY requires at least 32 nondefault bytes')
+if not SECRET_KEY:
+    SECRET_KEY = secrets.token_urlsafe(48)
+ALGORITHM = 'HS256'
+ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7
+GOOGLE_CLIENT_ID = os.getenv('GOOGLE_CLIENT_ID', '')
+GEMINI_API_KEY = os.getenv('GEMINI_API_KEY', '')
+GEMINI_MODEL = os.getenv('GEMINI_MODEL', 'gemini-flash-latest')
+AI_PROVIDER = os.getenv('AI_PROVIDER', 'gemini')
+DATABASE_URL = os.getenv('DATABASE_URL') or (f"sqlite:///{(BASE_DIR / 'dev.db').as_posix()}" if APP_ENV == 'development' else '')
+DATABASE_MIGRATION_URL = os.getenv('DATABASE_MIGRATION_URL', '')
+UPLOAD_DIR = Path(os.getenv('UPLOAD_DIR') or str(BASE_DIR / 'uploads'))
+TEMPLATES_DIR = BASE_DIR / 'templates'
+STATIC_DIR = BASE_DIR / 'static'
+SUPABASE_URL = os.getenv('SUPABASE_URL', '').rstrip('/')
+SUPABASE_SERVICE_ROLE_KEY = os.getenv('SUPABASE_SERVICE_ROLE_KEY', '')
+CORS_ORIGINS = [x.strip() for x in os.getenv('CORS_ORIGINS', 'http://localhost:5173,http://127.0.0.1:5173').split(',') if x.strip()]
+if any('*' in x or not x.startswith(('https://', 'http://')) for x in CORS_ORIGINS):
+    raise ValueError('CORS_ORIGINS requires explicit HTTP origins')
+MAX_FILE_SIZE = 10 * 1024 * 1024
+ALLOWED_EXTENSIONS = {'pdf', 'docx'}
 
-# Load environment variables from backend/.env or .env in root
-if (BACKEND_DIR / ".env").exists():
-    load_dotenv(dotenv_path=str(BACKEND_DIR / ".env"))
-if (BASE_DIR / ".env").exists():
-    load_dotenv(dotenv_path=str(BASE_DIR / ".env"))
-
-# Security
-SECRET_KEY = os.getenv("SECRET_KEY", "change-this-in-production")
-ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 30 * 24 * 7  # 7 days
-GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "")
-
-# AI Configuration
-AI_PROVIDER = os.getenv("AI_PROVIDER", "gemini")
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-flash-latest")
-
-# Environment detection
-IS_VERCEL = os.getenv("VERCEL") == "1"
-
-# Database - use SQLite for development if no PostgreSQL URL set
-# For production, set DATABASE_URL to a PostgreSQL connection string
-if IS_VERCEL:
-    DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:////tmp/dev.db")
-    UPLOAD_DIR = Path("/tmp/uploads")
-    TEMPLATES_DIR = Path("/tmp/templates")
-    STATIC_DIR = Path("/tmp/static")
-else:
-    DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{str(BASE_DIR / 'dev.db')}")
-    UPLOAD_DIR = BASE_DIR / "uploads"
-    TEMPLATES_DIR = BASE_DIR / "templates"
-    STATIC_DIR = BASE_DIR / "static"
-
-# File Upload
-MAX_FILE_SIZE = 10 * 1024 * 1024  # 10MB
-ALLOWED_EXTENSIONS = {"pdf", "docx"}
-
-# Ensure directories exist
-try:
-    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    TEMPLATES_DIR.mkdir(parents=True, exist_ok=True)
-    STATIC_DIR.mkdir(parents=True, exist_ok=True)
-except Exception:
-    pass
-
-# Application
-DEBUG = os.getenv("DEBUG", "True").lower() == "true"
+def validate_startup():
+    if APP_ENV != 'development':
+        missing = [name for name in ('DATABASE_URL', 'GOOGLE_CLIENT_ID', 'SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY') if not globals()[name]]
+        if missing:
+            raise RuntimeError('Missing configuration: ' + ', '.join(missing))
+        if not DATABASE_URL.startswith(('postgresql://', 'postgresql+psycopg2://')):
+            raise RuntimeError('DATABASE_URL must use PostgreSQL outside development')
+        if not SUPABASE_URL.startswith('https://'):
+            raise RuntimeError('SUPABASE_URL must use HTTPS')
+        if DEBUG:
+            raise RuntimeError('DEBUG must be false outside development')

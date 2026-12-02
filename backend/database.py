@@ -1,48 +1,29 @@
-import sqlalchemy
+import logging
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, DeclarativeBase
-import os
-import logging
-
-from backend.config import DATABASE_URL, BASE_DIR
+from sqlalchemy.pool import NullPool
+from backend.config import DATABASE_URL, BASE_DIR, APP_ENV, validate_startup
 
 logger = logging.getLogger(__name__)
-
-effective_db_url = DATABASE_URL
-if effective_db_url and effective_db_url.startswith("postgresql://"):
-    effective_db_url = effective_db_url.replace("postgresql://", "postgresql+psycopg2://", 1)
-
-connect_args = {}
-if "sqlite" in effective_db_url:
-    connect_args = {"check_same_thread": False}
-
+effective_db_url = DATABASE_URL.replace('postgresql://', 'postgresql+psycopg2://', 1)
 try:
-    engine = create_engine(
-        effective_db_url,
-        connect_args=connect_args,
-        echo=os.getenv("DEBUG", "False").lower() == "true",
-    )
-    with engine.connect() as conn:
+    validate_startup()
+    engine = create_engine(effective_db_url, poolclass=NullPool,
+        connect_args={'check_same_thread': False} if effective_db_url.startswith('sqlite:') else {'connect_timeout': 5},
+        echo=False, hide_parameters=True)
+    with engine.connect():
         pass
-except Exception as e:
-    logger.warning(f"Database connection to '{effective_db_url}' failed: {e}. Falling back to SQLite.")
-    is_vercel = os.getenv("VERCEL") == "1"
-    sqlite_path = "/tmp/dev.db" if is_vercel else str(BASE_DIR / 'dev.db')
-    sqlite_url = f"sqlite:///{sqlite_path}"
-    engine = create_engine(
-        sqlite_url,
-        connect_args={"check_same_thread": False},
-        echo=False
-    )
-
+except Exception:
+    if APP_ENV != 'development':
+        raise RuntimeError('Database startup failed; check DATABASE_URL and required configuration') from None
+    logger.warning('Database connection failed; using development SQLite fallback')
+    engine = create_engine('sqlite:///' + (BASE_DIR / 'dev.db').as_posix(),
+                           connect_args={'check_same_thread': False}, echo=False, hide_parameters=True)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
-
 class Base(DeclarativeBase):
-    """Base class for SQLAlchemy models."""
     pass
 
-
 def init_db():
-    """Initialize the database by creating all tables."""
-    Base.metadata.create_all(bind=engine)
+    if APP_ENV == 'development':
+        Base.metadata.create_all(bind=engine)
