@@ -73,6 +73,20 @@ def extract_text_from_docx(file_path: str) -> str:
         text = ""
         for paragraph in doc.paragraphs:
             text += paragraph.text + "\n"
+        def table_text(tables):
+            chunks = []
+            for table in tables:
+                for row in table.rows:
+                    for cell in row.cells:
+                        chunks.append(cell.text)
+                        chunks.extend(table_text(cell.tables))
+            return chunks
+        text += "\n".join(table_text(doc.tables))
+        for section in doc.sections:
+            for area in (section.header, section.first_page_header, section.even_page_header,
+                         section.footer, section.first_page_footer, section.even_page_footer):
+                text += "\n" + "\n".join(paragraph.text for paragraph in area.paragraphs)
+                text += "\n" + "\n".join(table_text(area.tables))
         return text.strip()
     except Exception as e:
         raise ValueError(f"Failed to extract text from DOCX: {str(e)}")
@@ -298,6 +312,11 @@ def validate_analysis_output(result: Dict[str, Any], original_text: str) -> Dict
     if "detected_mistakes" in result:
         validated_mistakes = []
         for mistake in result["detected_mistakes"]:
+            if not isinstance(mistake, dict):
+                continue
+            evidence = mistake.get("evidence")
+            if not isinstance(evidence, str) or not evidence.strip() or evidence not in original_text:
+                continue
             # Ensure required fields exist
             if "category" not in mistake:
                 category = "other"
@@ -308,14 +327,6 @@ def validate_analysis_output(result: Dict[str, Any], original_text: str) -> Dict
                 message = "No description provided"
             else:
                 message = mistake["message"]
-            
-            if "evidence" not in mistake:
-                # Try to find evidence in original text
-                evidence = ""
-                if "suggestion" in mistake:
-                    evidence = mistake["suggestion"]
-                else:
-                    evidence = message[:100] if message else ""
             
             # Ensure severity is valid
             if "severity" not in mistake or mistake["severity"] not in ("low", "medium", "high"):
