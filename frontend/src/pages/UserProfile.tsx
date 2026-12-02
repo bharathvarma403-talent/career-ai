@@ -12,16 +12,8 @@ import {
 } from 'lucide-react'
 import { apiRequest, errorMessage } from '../lib/api'
 
-interface ProfileState {
-  full_name: string
-  target_role: string
-  experience_level: string
-  education_degree: string
-  education_field: string
-  technical_skills: string[]
-  soft_skills: string[]
-  work_experience: string
-}
+import { profileForm, profilePayload } from '../lib/profile'
+import type { ProfileForm as ProfileState, ProfileResponse } from '../lib/profile'
 
 const COMMON_SKILLS = [
   'Python',
@@ -58,40 +50,16 @@ export default function UserProfile() {
 
   useEffect(() => {
     async function loadProfile() {
-      // 1. Check local cached profile first for instant rendering
-      const cached = localStorage.getItem('career_ai_profile')
-      if (cached) {
-        try {
-          const parsed = JSON.parse(cached)
-          setProfile(parsed)
-        } catch {
-          // Ignore
-        }
-      }
-
       if (!token) {
         setLoading(false)
         return
       }
 
       try {
-        const data = await apiRequest<any>('/api/profile')
-        if (data) {
-          const loaded: ProfileState = {
-            full_name: data.full_name || '',
-            target_role: data.target_role || 'Senior Full Stack Engineer',
-            experience_level: data.experience_level || 'Mid-Level',
-            education_degree: data.education_degree || "Bachelor's Degree",
-            education_field: data.education_field || 'Computer Science',
-            technical_skills: Array.isArray(data.technical_skills) ? data.technical_skills : [],
-            soft_skills: Array.isArray(data.soft_skills) ? data.soft_skills : [],
-            work_experience: typeof data.work_experience === 'string' ? data.work_experience : ''
-          }
-          setProfile(loaded)
-          localStorage.setItem('career_ai_profile', JSON.stringify(loaded))
-        }
-      } catch (err: any) {
-        console.warn('API profile load error, relying on cached state:', err?.message)
+        const data = await apiRequest<ProfileResponse>('/api/profile')
+        setProfile(profileForm(data))
+      } catch (failure) {
+        setStatusMessage({type: 'error', text: errorMessage(failure)})
       } finally {
         setLoading(false)
       }
@@ -100,7 +68,7 @@ export default function UserProfile() {
     loadProfile()
   }, [token])
 
-  const handleChange = (field: keyof ProfileState, value: any) => {
+  const handleChange = (field: keyof ProfileState, value: string | string[]) => {
     setProfile((prev) => ({ ...prev, [field]: value }))
     setHasUnsavedChanges(true)
     setStatusMessage(null)
@@ -136,11 +104,14 @@ export default function UserProfile() {
 
     try {
       if (token) {
-        await apiRequest('/api/profile', {
+        const saved = await apiRequest<ProfileResponse>('/api/profile', {
           method: 'PUT',
-          body: JSON.stringify(profile)
+          body: JSON.stringify(profilePayload(profile))
         })
-      }
+        const confirmed = profileForm(saved)
+        setProfile(confirmed)
+        localStorage.setItem(`career_ai_profile:${localStorage.getItem('user_id')}`, JSON.stringify(confirmed))
+      } else { throw new Error('Please sign in before saving.') }
 
       setHasUnsavedChanges(false)
       setStatusMessage({

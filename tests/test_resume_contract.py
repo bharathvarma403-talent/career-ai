@@ -6,6 +6,29 @@ import test_backend_audit as audit
 
 
 class ResumeContractTests(unittest.TestCase):
+    def test_exact_frontend_profile_payload_persists(self):
+        """User-requested item 4 contract check; Node TS import verified locally."""
+        import json
+        import subprocess
+        from pathlib import Path
+        frontend = Path(__file__).resolve().parents[1] / "frontend"
+        script = "import {profilePayload} from './src/lib/profile.ts'; console.log(JSON.stringify(profilePayload({full_name:'Test Candidate',target_role:'Software Engineer',experience_level:'Senior',education_degree:'BSc',education_field:'Computer Science',technical_skills:['Python'],soft_skills:[],work_experience:'Built APIs'})))"
+        result = subprocess.run(["node", "--input-type=module", "-e", script], cwd=frontend,
+                                capture_output=True, text=True, check=True)
+        payload = json.loads(result.stdout)
+        fixture = audit.BackendHTTPAudit("test_health_and_openapi")
+        fixture.setUpClass()
+        try:
+            fixture.setUp()
+            response = fixture.profile(**payload)
+            self.assertEqual(response.status_code, 200)
+            stored = fixture.get("/api/profile").json()
+            for key, value in payload.items():
+                self.assertEqual(stored[key], value)
+        finally:
+            fixture.doCleanups()
+            fixture.tearDownClass()
+
     def test_list_is_owned_paginated_and_newest_first(self):
         fixture = audit.BackendHTTPAudit("test_health_and_openapi")
         fixture.setUpClass()

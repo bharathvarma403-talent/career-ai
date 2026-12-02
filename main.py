@@ -328,26 +328,12 @@ def update_profile(
         db.commit()
         db.refresh(profile)
     
-    field_map = {
-        "full_name": profile_data.full_name,
-        "education": profile_data.education,
-        "degree": profile_data.degree,
-        "specialization": profile_data.specialization,
-        "technical_skills": profile_data.technical_skills,
-        "soft_skills": profile_data.soft_skills,
-        "work_experience": profile_data.work_experience,
-        "projects": profile_data.projects,
-        "certifications": profile_data.certifications,
-        "interests": profile_data.interests,
-        "preferred_industries": profile_data.preferred_industries,
-        "career_goals": profile_data.career_goals,
-        "desired_job_roles": profile_data.desired_job_roles,
-    }
-    
-    for field, value in field_map.items():
-        if value is not None:
-            setattr(profile, field, value)
-    
+    for field, value in profile_data.model_dump(exclude_unset=True).items():
+        setattr(profile, field, value)
+    if "technical_skills" in profile_data.model_fields_set:
+        db.query(SkillGap).filter(SkillGap.profile_id == profile.id).delete()
+        db.query(CareerRecommendation).filter(CareerRecommendation.profile_id == profile.id).delete()
+
     db.commit()
     db.refresh(profile)
     return profile
