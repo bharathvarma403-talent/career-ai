@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   Target,
@@ -12,7 +12,7 @@ import {
   AlertCircle,
   ArrowRight
 } from 'lucide-react'
-import { apiRequest } from '../lib/api'
+import { apiRequest, errorMessage } from '../lib/api'
 
 interface CareerRecData {
   target_role: string
@@ -35,256 +35,37 @@ const PRESET_ROLES = [
   'Data Engineer'
 ]
 
-interface RoleBenchmark {
-  title: string
-  requirements: string[]
-  learning_priorities: string[]
-  next_steps: string[]
-  recommended_roles: string[]
-  summary: string
-}
-
-const ROLE_BENCHMARKS: Record<string, RoleBenchmark> = {
-  'ai machine learning engineer': {
-    title: 'AI / Machine Learning Engineer',
-    requirements: ['Python', 'PyTorch', 'Vector DBs', 'RAG Pipelines', 'Docker', 'System Design'],
-    learning_priorities: [
-      'Deep dive into PyTorch and Vector DBs',
-      'Implement evaluation pipelines for RAG',
-      'Study transformer attention mechanisms'
-    ],
-    next_steps: [
-      'Build and deploy an end-to-end RAG question-answering project using Qdrant or Pinecone.',
-      'Study transformer attention mechanisms and model evaluation metrics (BLEU, ROUGE).',
-      'Benchmark API latency and throughput under concurrent load in your portfolio projects.'
-    ],
-    recommended_roles: ['MLOps Engineer', 'Data Engineer', 'Backend Specialist'],
-    summary: 'High industry demand for vector database integrations, retrieval pipelines, and fine-tuning transformer models.'
-  },
-  'senior full stack engineer': {
-    title: 'Senior Full-Stack Engineer',
-    requirements: ['React', 'TypeScript', 'Node.js', 'Python', 'PostgreSQL', 'Docker', 'Microservices', 'CI/CD'],
-    learning_priorities: [
-      'Microservices architecture patterns',
-      'CI/CD automation with GitHub Actions',
-      'Distributed caching with Redis'
-    ],
-    next_steps: [
-      'Implement Redis caching layers to reduce database query load.',
-      'Set up GitHub Actions CI/CD workflows with automated linting and end-to-end tests.',
-      'Refactor state management using modern React patterns.'
-    ],
-    recommended_roles: ['Frontend Lead', 'Backend Engineer', 'Solutions Architect'],
-    summary: 'Balanced mastery across modern frontend frameworks (React/TypeScript) and scalable backend microservices.'
-  },
-  'cloud solutions architect': {
-    title: 'Cloud Solutions Architect',
-    requirements: ['AWS', 'GCP', 'Terraform', 'Kubernetes', 'Docker', 'Security Architecture', 'Cost Optimization'],
-    learning_priorities: [
-      'Terraform Infrastructure as Code',
-      'Kubernetes cluster orchestration',
-      'AWS VPC / IAM Security policies'
-    ],
-    next_steps: [
-      'Earn AWS Solutions Architect Associate or GCP Cloud Architect certification.',
-      'Provision multi-tier cloud infrastructure using Terraform scripts.',
-      'Deploy and scale a containerized application on a Kubernetes cluster.'
-    ],
-    recommended_roles: ['DevOps Engineer', 'Platform Engineer', 'Site Reliability Engineer'],
-    summary: 'Enterprise infrastructure design, multi-region cloud deployment, and infrastructure-as-code automation.'
-  },
-  'devops platform engineer': {
-    title: 'DevOps & Platform Engineer',
-    requirements: ['Docker', 'Kubernetes', 'CI/CD', 'Linux', 'AWS', 'Terraform', 'Prometheus', 'Monitoring'],
-    learning_priorities: [
-      'Kubernetes Helm charts',
-      'GitOps with ArgoCD',
-      'Observability with Prometheus & Grafana'
-    ],
-    next_steps: [
-      'Create an automated GitOps deployment pipeline using GitHub Actions and ArgoCD.',
-      'Set up centralized logging and distributed tracing with OpenTelemetry.',
-      'Automate infrastructure disaster recovery tests.'
-    ],
-    recommended_roles: ['Site Reliability Engineer', 'Cloud Architect', 'Systems Engineer'],
-    summary: 'Platform automation, container orchestration, CI/CD pipelines, and infrastructure observability.'
-  },
-  'frontend specialist': {
-    title: 'Frontend Specialist',
-    requirements: ['JavaScript', 'React', 'TypeScript', 'HTML/CSS', 'Tailwind CSS', 'Web Performance', 'Testing', 'Git'],
-    learning_priorities: [
-      'Core Web Vitals optimization',
-      'Component library design systems',
-      'End-to-end testing with Playwright'
-    ],
-    next_steps: [
-      'Optimize application Core Web Vitals to achieve all-green Lighthouse scores (>90).',
-      'Build an accessible, themeable UI component system using Radix and Tailwind.',
-      'Implement comprehensive test coverage using Vitest and Testing Library.'
-    ],
-    recommended_roles: ['Full-Stack Engineer', 'UI/UX Developer', 'Design Systems Engineer'],
-    summary: 'Modern client-side engineering, responsive layouts, web performance, and accessible UI development.'
-  },
-  'data engineer': {
-    title: 'Data Engineer',
-    requirements: ['Python', 'SQL', 'PostgreSQL', 'Spark', 'Kafka', 'Data Pipelines', 'Airflow', 'Docker'],
-    learning_priorities: [
-      'Apache Spark distributed processing',
-      'Kafka real-time streaming',
-      'Data modeling and partitioning'
-    ],
-    next_steps: [
-      'Build an end-to-end batch processing pipeline using Apache Airflow and PostgreSQL.',
-      'Implement a real-time event streaming pipeline with Apache Kafka.',
-      'Benchmark query performance across partitioned data tables.'
-    ],
-    recommended_roles: ['Data Scientist', 'Analytics Engineer', 'Backend Engineer'],
-    summary: 'Large-scale distributed data processing, ETL pipelines, streaming architectures, and data modeling.'
-  }
-}
-
-function normalizeRoleKey(raw: string): string {
-  return raw
-    .trim()
-    .toLowerCase()
-    .replace(/[&\-_/]/g, ' ')
-    .replace(/\s+/g, ' ')
-}
-
-function normalizeSkill(s: string): string {
-  return s
-    .trim()
-    .toLowerCase()
-    .replace(/[&\-_/]/g, ' ')
-    .replace(/\s+/g, ' ')
-}
-
-function computeSkillMatch(roleTitle: string, userSkills: string[]): CareerRecData {
-  const normRole = normalizeRoleKey(roleTitle)
-
-  // Case-insensitive lookup (CA-002)
-  let benchmarkKey = Object.keys(ROLE_BENCHMARKS).find(
-    (k) => k === normRole || normRole.includes(k) || k.includes(normRole)
-  )
-
-  if (!benchmarkKey) {
-    if (normRole.includes('cloud') || normRole.includes('architect')) {
-      benchmarkKey = 'cloud solutions architect'
-    } else if (normRole.includes('ai') || normRole.includes('machine') || normRole.includes('ml')) {
-      benchmarkKey = 'ai machine learning engineer'
-    } else if (normRole.includes('full') || normRole.includes('stack')) {
-      benchmarkKey = 'senior full stack engineer'
-    } else if (normRole.includes('devops') || normRole.includes('platform')) {
-      benchmarkKey = 'devops platform engineer'
-    } else if (normRole.includes('front') || normRole.includes('react')) {
-      benchmarkKey = 'frontend specialist'
-    } else if (normRole.includes('data')) {
-      benchmarkKey = 'data engineer'
-    }
-  }
-
-  const benchmark = benchmarkKey
-    ? ROLE_BENCHMARKS[benchmarkKey]
-    : {
-        title: roleTitle.trim() || 'Software Engineer',
-        requirements: ['Python', 'JavaScript', 'SQL', 'Git', 'Docker', 'System Design'],
-        learning_priorities: ['System Design & Architecture', 'Cloud Services', 'Performance Optimization'],
-        next_steps: [
-          `Review active job postings for ${roleTitle} to identify employer skill trends.`,
-          'Add quantifiable metrics to your resume project bullets.',
-          'Complete domain-specific mock interview questions in Career Chat.'
-        ],
-        recommended_roles: ['Software Engineer', 'Full-Stack Developer'],
-        summary: `Core skill alignment and growth trajectory for ${roleTitle}.`
-      }
-
-  const normUserSkills = (userSkills || []).map(normalizeSkill)
-
-  // Compare actual user profile skills with role requirements
-  const matchedSkills = benchmark.requirements.filter((req) => {
-    const normReq = normalizeSkill(req)
-    return normUserSkills.some((u) => u === normReq || u.includes(normReq) || normReq.includes(u))
-  })
-
-  const missingSkills = benchmark.requirements.filter((req) => !matchedSkills.includes(req))
-
-  // True match percentage calculated from actual user skills (CA-001)
-  let fitPercentage = 0
-  if (userSkills && userSkills.length > 0) {
-    const ratio = matchedSkills.length / Math.max(1, benchmark.requirements.length)
-    fitPercentage = Math.round(ratio * 100)
-  }
-
-  let summary = ''
-  if (!userSkills || userSkills.length === 0) {
-    summary = `No skills found in your profile. Add your technical skills in Profile to calculate a personalized role match for ${benchmark.title}.`
-  } else if (matchedSkills.length > 0) {
-    summary = `Your profile matches ${matchedSkills.length} of ${benchmark.requirements.length} core competencies for ${benchmark.title} (${fitPercentage}% match). ${benchmark.summary}`
-  } else {
-    summary = `None of your ${userSkills.length} saved profile skills overlap with the core requirements for ${benchmark.title}. Focus on the missing skills below to bridge the gap.`
-  }
-
-  return {
-    target_role: benchmark.title,
-    fit_percentage: fitPercentage,
-    summary,
-    matched_skills: matchedSkills,
-    missing_skills: missingSkills,
-    role_requirements: benchmark.requirements,
-    next_steps: benchmark.next_steps,
-    recommended_roles: benchmark.recommended_roles,
-    profile_skills_count: userSkills ? userSkills.length : 0
-  }
-}
+const normalizeRoleKey = (value: string) => value.trim().toLowerCase()
 
 export default function CareerRecommendations() {
   const [selectedRole, setSelectedRole] = useState<string>('AI / Machine Learning Engineer')
   const [customRoleInput, setCustomRoleInput] = useState<string>('')
-  const [userProfileSkills, setUserProfileSkills] = useState<string[]>([])
-  const [profileLoaded, setProfileLoaded] = useState(false)
-  const [loading, setLoading] = useState(false)
-
-  // 1. Load actual user profile skills from server and local persistence (CA-001)
+  const [data, setData] = useState<CareerRecData | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [attempt, setAttempt] = useState(0)
+  const profileLoaded = !loading
   useEffect(() => {
-    async function fetchProfileSkills() {
-      // Check local cache first for instant feedback
-      const cached = localStorage.getItem('career_ai_profile')
-      if (cached) {
-        try {
-          const parsed = JSON.parse(cached)
-          if (Array.isArray(parsed?.technical_skills)) {
-            setUserProfileSkills(parsed.technical_skills)
-          }
-        } catch {
-          // Ignore
-        }
-      }
-
+    let active = true
+    async function load() {
+      setLoading(true)
+      setError('')
       try {
-        const data = await apiRequest<any>('/api/profile')
-        if (data && Array.isArray(data.technical_skills)) {
-          setUserProfileSkills(data.technical_skills)
-          // Keep local persistence synchronized
-          const prev = cached ? JSON.parse(cached) : {}
-          localStorage.setItem(
-            'career_ai_profile',
-            JSON.stringify({ ...prev, technical_skills: data.technical_skills })
-          )
-        }
-      } catch (err: any) {
-        console.warn('Profile skill fetch for career matching using local state:', err?.message)
-      } finally {
-        setProfileLoaded(true)
-      }
+        const [rec, profile] = await Promise.all([
+          apiRequest<{target_role: string; match_percentage: number; reason: string; existing_skills: string[]; missing_skills: string[]; learning_priorities: string[]; next_steps: string}>('/api/career/recommendations', {method: 'POST', body: JSON.stringify({target_role: selectedRole})}),
+          apiRequest<{technical_skills: string[] | null}>('/api/profile')
+        ])
+        if (typeof rec.match_percentage !== 'number') throw new Error('Invalid recommendation. Please retry.')
+        if (active) setData({target_role: rec.target_role, fit_percentage: rec.match_percentage,
+          summary: rec.reason, matched_skills: rec.existing_skills, missing_skills: rec.missing_skills,
+          role_requirements: [...rec.existing_skills, ...rec.missing_skills],
+          next_steps: [...rec.learning_priorities, rec.next_steps], profile_skills_count: profile.technical_skills?.length || 0})
+      } catch (failure) { if (active) setError(errorMessage(failure)) }
+      finally { if (active) setLoading(false) }
     }
-
-    fetchProfileSkills()
-  }, [])
-
-  // 2. Compute dynamic recommendations against actual user skills (CA-001, CA-002)
-  const data = useMemo(() => {
-    return computeSkillMatch(selectedRole, userProfileSkills)
-  }, [selectedRole, userProfileSkills])
+    void load()
+    return () => { active = false }
+  }, [selectedRole, attempt])
 
   // 3. Handle custom search with sanitization and length bounds (CA-002, CA-007)
   const handleCustomSearch = (e: React.FormEvent) => {
@@ -297,6 +78,9 @@ export default function CareerRecommendations() {
       setCustomRoleInput('')
     }
   }
+
+  if (error) return <div className="p-8"><p role="alert">{error}</p><button onClick={() => setAttempt(value => value + 1)}>Retry</button></div>
+  if (loading || !data) return <div className="p-8">Loading recommendations...</div>
 
   return (
     <div className="relative min-h-[calc(100vh-56px)] bg-[#090A0D] overflow-hidden">

@@ -572,6 +572,22 @@ ROLE_CORE_SKILLS = {
     "product manager": ["product strategy", "roadmap planning", "user research", "agile", "analytics", "stakeholder management"]
 }
 
+SKILL_ALIASES = {"js": "javascript", "ts": "typescript", "postgres": "postgresql", "k8s": "kubernetes", "amazon web services": "aws"}
+
+def normalize_skill(value):
+    key = value.strip().lower()
+    return SKILL_ALIASES.get(key, key)
+
+def role_requirements(role):
+    import re
+    normalize = lambda value: re.sub(r"[^a-z0-9]+", " ", value.lower()).strip()
+    key = normalize(role)
+    return next((skills for name, skills in ROLE_CORE_SKILLS.items() if normalize(name) == key),
+                ["core fundamentals", "git", "testing", "communication"])
+
+def skill_weight(skill, required):
+    return 2 if skill in required[:4] else 1
+
 @app.post("/api/skill-gaps/analyze", response_model=List[SkillGapResponse])
 def analyze_skill_gaps(
     target_role: Optional[str] = Query(None),
@@ -594,28 +610,20 @@ def analyze_skill_gaps(
     if profile.technical_skills and isinstance(profile.technical_skills, list):
         for s in profile.technical_skills:
             if isinstance(s, str):
-                user_skills.add(s.strip().lower())
+                user_skills.add(normalize_skill(s)) if s.strip() else None
     
     # From user_skills table
     db_skills = db.query(UserSkill).filter(UserSkill.profile_id == profile.id).all()
     for us in db_skills:
         sk = db.query(Skill).filter(Skill.id == us.skill_id).first()
         if sk:
-            user_skills.add(sk.name.lower())
+            user_skills.add(normalize_skill(sk.name)) if sk.name.strip() else None
     
-    # Determine role requirement
-    role_lower = role.lower()
-    required_skills = []
-    for r_key, skills in ROLE_CORE_SKILLS.items():
-        if r_key in role_lower or any(part in role_lower for part in r_key.split()):
-            required_skills.extend(skills)
-            break
-    if not required_skills:
-        required_skills = ["core fundamentals", "git", "problem solving", "communication", "domain tools"]
+    required_skills = role_requirements(role)
 
     gaps = []
     for skill in required_skills:
-        has_skill = any(skill in u_skill or u_skill in skill for u_skill in user_skills)
+        has_skill = normalize_skill(skill) in user_skills
         if has_skill:
             gaps.append({
                 "skill_name": skill.title(),
@@ -656,6 +664,10 @@ def analyze_skill_gaps(
             db.refresh(rec)
         else:
             rec = existing
+            for field, value in gap.items():
+                setattr(rec, field, value)
+            db.commit()
+            db.refresh(rec)
 
         saved_gaps.append(rec)
         
@@ -683,26 +695,19 @@ def generate_personalized_recommendation(target_role: str, profile: UserProfile,
     # Extract user's technical skills
     user_skills = []
     if profile.technical_skills and isinstance(profile.technical_skills, list):
-        user_skills.extend([s.strip().lower() for s in profile.technical_skills if isinstance(s, str)])
+        user_skills.extend([normalize_skill(s) for s in profile.technical_skills if isinstance(s, str) and s.strip()])
     
     db_skills = db.query(UserSkill).filter(UserSkill.profile_id == profile.id).all()
     for us in db_skills:
         sk = db.query(Skill).filter(Skill.id == us.skill_id).first()
         if sk:
-            user_skills.append(sk.name.lower())
+            user_skills.append(normalize_skill(sk.name)) if sk.name.strip() else None
     user_skills = list(set(user_skills))
 
     # Check for recent resume analysis
     recent_analysis = db.query(ResumeAnalysis).filter(ResumeAnalysis.user_id == profile.user_id).order_by(ResumeAnalysis.created_at.desc()).first()
 
-    # Required skills for role
-    required = []
-    for r_key, skills in ROLE_CORE_SKILLS.items():
-        if r_key in role_lower or any(part in role_lower for part in r_key.split()):
-            required = skills
-            break
-    if not required:
-        required = ["core development", "git", "testing", "cloud platforms", "system design"]
+    required = role_requirements(target_role)
 
     if not user_skills:
         return {
@@ -717,16 +722,17 @@ def generate_personalized_recommendation(target_role: str, profile: UserProfile,
             "next_steps": "Navigate to the Profile page to add your verified technical skills, then re-run recommendation analysis."
         }
 
-    matched = [s for s in required if any(s in u or u in s for u in user_skills)]
+    matched = [s for s in required if normalize_skill(s) in user_skills]
     missing = [s for s in required if s not in matched]
 
-    overlap_ratio = len(matched) / max(1, len(required))
-    match_percentage = round(min(95.0, max(10.0, overlap_ratio * 90.0)), 1)
+    overlap_ratio = sum(skill_weight(s, required) for s in matched) / sum(skill_weight(s, required) for s in required)
+    match_percentage = round(overlap_ratio * 100, 1)
     
     reason = (
         f"Based on your profile with {len(user_skills)} registered skills "
         f"({', '.join(user_skills[:4]) if user_skills else 'general technical background'}), "
-        f"you demonstrate {len(matched)} of {len(required)} primary competencies for {target_role}."
+        f"you demonstrate {len(matched)} of {len(required)} primary competencies for {target_role}. "
+        f"Must-have skills ({', '.join(required[:4])}) count twice; other listed requirements count once."
     )
     if recent_analysis and recent_analysis.overall_score:
         reason += f" Your resume reflects an indicative quality score of {recent_analysis.overall_score}/100."
@@ -735,7 +741,7 @@ def generate_personalized_recommendation(target_role: str, profile: UserProfile,
         "match_percentage": match_percentage,
         "reason": reason,
         "existing_skills": [m.title() for m in matched],
-        "missing_skills": [m.title() for m in missing] if missing else ["Advanced System Architecture"],
+        "missing_skills": [m.title() for m in missing],
         "learning_priorities": [f"Deep dive into {m.title()}" for m in missing[:3]] if missing else ["Portfolio optimization", "Mock technical interviews"],
         "project_suggestions": [
             f"Build an end-to-end {target_role} project featuring {missing[0] if missing else 'production CI/CD'}",
@@ -793,15 +799,6 @@ def get_career_recommendations(
         db.refresh(profile)
 
     if target_role:
-        # Check if recent recommendation exists for this role
-        existing = db.query(CareerRecommendation).filter(
-            CareerRecommendation.profile_id == profile.id,
-            CareerRecommendation.target_role.ilike(f"%{target_role}%")
-        ).order_by(CareerRecommendation.created_at.desc()).first()
-        
-        if existing:
-            return [existing]
-        
         # Generate new one
         new_rec = create_career_recommendation(target_role=target_role, current_user=current_user, db=db)
         return [new_rec]

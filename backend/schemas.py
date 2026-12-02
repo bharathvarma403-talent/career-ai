@@ -156,8 +156,15 @@ class ResumeAnalysisResponse(AnalysisPayload):
 
 # Skill schemas
 class SkillBase(BaseModel):
-    name: str
+    name: str = Field(min_length=1, max_length=255)
     category: Optional[str] = None
+
+    @field_validator("name")
+    @classmethod
+    def nonempty_skill(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Skill name must not be empty")
+        return value.strip()
 
 
 class SkillCreate(SkillBase):
