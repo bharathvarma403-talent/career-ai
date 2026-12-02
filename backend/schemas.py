@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field, EmailStr
+from pydantic import BaseModel, Field, EmailStr, ConfigDict, field_validator
 from typing import Optional, List, Dict, Any
 from datetime import datetime
 
@@ -17,6 +17,13 @@ class UserRegister(BaseModel):
     email: EmailStr
     password: str = Field(min_length=6, max_length=128)
 
+    @field_validator("password")
+    @classmethod
+    def password_byte_limit(cls, value: str) -> str:
+        if len(value.encode("utf-8")) > 72:
+            raise ValueError("Password must not exceed 72 UTF-8 bytes")
+        return value
+
 
 class UserLogin(BaseModel):
     email: EmailStr
@@ -24,10 +31,8 @@ class UserLogin(BaseModel):
 
 
 class GoogleAuthRequest(BaseModel):
-    credential: Optional[str] = None
-    access_token: Optional[str] = None
-    email: Optional[EmailStr] = None
-    name: Optional[str] = None
+    model_config = ConfigDict(extra="forbid")
+    credential: str = Field(min_length=1, max_length=16384)
 
 
 class UserLoginResponse(BaseModel):

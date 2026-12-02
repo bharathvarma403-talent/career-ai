@@ -1,102 +1,77 @@
-/**
- * Career AI Centralized API Client
- *
- * Provides resilient, typed HTTP communication with robust error handling,
- * content-type inspection (preventing HTML-as-JSON syntax crashes),
- * and automatic Bearer token injection.
- */
-
 export class ApiError extends Error {
-  public status: number
-  public statusText: string
-  public isHtmlResponse: boolean
-  public detail?: string
-
-  constructor(status: number, message: string, isHtmlResponse = false, detail?: string) {
+  readonly status: number
+  constructor(status: number, message: string) {
     super(message)
     this.name = 'ApiError'
     this.status = status
-    this.statusText = message
-    this.isHtmlResponse = isHtmlResponse
-    this.detail = detail
   }
 }
 
-export async function apiRequest<T = any>(
-  endpoint: string,
-  options: RequestInit = {}
-): Promise<T> {
-  const token = localStorage.getItem('token')
-  const headers = new Headers(options.headers || {})
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
 
-  // Set default Content-Type for JSON unless sending FormData
-  if (!(options.body instanceof FormData) && !headers.has('Content-Type')) {
+function responseError(data: unknown, status: number): string {
+  if (isRecord(data)) {
+    if (typeof data.detail === 'string') return data.detail
+    if (Array.isArray(data.detail)) {
+      const messages = data.detail.flatMap((item: unknown) =>
+        isRecord(item) && typeof item.msg === 'string' ? [item.msg] : [])
+      if (messages.length) return messages.join('. ')
+    }
+  }
+  if (status === 401) return 'Your session has expired. Please sign in again.'
+  if (status === 503) return 'This service is temporarily unavailable. Please retry.'
+  return `The request failed (${status}). Please retry.`
+}
+
+export function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : 'Something went wrong. Please retry.'
+}
+
+export async function apiRequest<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+  const headers = new Headers(options.headers)
+  if (options.body && !(options.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json')
   }
-
-  // Attach authorization token if present and not already provided
-  if (token && !headers.has('Authorization')) {
-    headers.set('Authorization', `Bearer ${token}`)
-  }
-
-  const url = endpoint.startsWith('http') || endpoint.startsWith('/') ? endpoint : `/api/${endpoint}`
-
-  let res: Response
+  const token = localStorage.getItem('token')
+  if (token && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${token}`)
+  let response: Response
   try {
-    res = await fetch(url, {
-      ...options,
-      headers
-    })
-  } catch (netErr: any) {
-    throw new ApiError(0, `Network failure: Unable to reach ${url}. Please verify connection.`)
+    response = await fetch(endpoint, { ...options, headers })
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') throw error
+    throw new ApiError(0, 'Unable to reach the server. Check your connection and retry.')
   }
-
-  const contentType = (res.headers.get('content-type') || '').toLowerCase()
-  const isHtml = contentType.includes('text/html')
-
-  // Handle SPA fallback or static web server returning HTML for an API route
-  if (isHtml) {
-    if (res.status === 405) {
-      throw new ApiError(
-        405,
-        `Method ${options.method || 'GET'} Not Allowed on ${endpoint}.`,
-        true
-      )
-    }
-    throw new ApiError(
-      res.status,
-      `API endpoint returned HTML (HTTP ${res.status}) instead of expected JSON. The backend server is offline or the route does not exist.`,
-      true
-    )
+  if (response.status === 204) return undefined as T
+  const contentType = response.headers.get('content-type') || ''
+  if (!contentType.includes('application/json')) {
+    throw new ApiError(response.status, 'The server returned an unexpected response. Please retry.')
   }
-
-  if (res.status === 405) {
-    throw new ApiError(405, `HTTP 405: Method ${options.method || 'GET'} Not Allowed on ${endpoint}.`)
+  let data: unknown
+  try {
+    data = await response.json()
+  } catch {
+    throw new ApiError(response.status, 'The server returned an unreadable response. Please retry.')
   }
-
-  if (res.status === 404) {
-    throw new ApiError(404, `HTTP 404: Endpoint ${endpoint} not found.`)
-  }
-
-  const text = await res.text()
-  let data: any = null
-
-  if (text.trim().length > 0) {
-    try {
-      data = JSON.parse(text)
-    } catch {
-      throw new ApiError(
-        res.status,
-        `Invalid JSON returned by server: ${text.slice(0, 100)}`
-      )
-    }
-  }
-
-  if (!res.ok) {
-    const errorDetail = data?.detail || data?.message || `Request failed with status ${res.status}`
-    throw new ApiError(res.status, errorDetail, false, data?.detail)
-  }
-
+  if (!response.ok) throw new ApiError(response.status, responseError(data, response.status))
   return data as T
 }
 
+export interface AuthResponse {
+  access_token: string
+  token_type: string
+  user_id: number
+  email: string
+}
+
+export function saveSession(data: AuthResponse): void {
+  if (!data || typeof data.access_token !== 'string' || !data.access_token ||
+      typeof data.email !== 'string' || !Number.isInteger(data.user_id)) {
+    throw new ApiError(502, 'Sign-in returned an incomplete response. Please retry.')
+  }
+  localStorage.removeItem('user_name')
+  localStorage.setItem('email', data.email)
+  localStorage.setItem('user_id', String(data.user_id))
+  localStorage.setItem('token', data.access_token)
+}

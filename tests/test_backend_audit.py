@@ -163,6 +163,33 @@ class BackendHTTPAudit(unittest.TestCase):
             response = self.client.post("/api/auth/google", json={"credential": "mock-unverified-email-token"})
         self.assertIn(response.status_code, (400, 401, 403), response.text)
 
+    def test_google_subject_identity_and_existing_email_never_auto_link(self):
+        claims = dict(email=self.user.email, email_verified=True, aud=main.GOOGLE_CLIENT_ID,
+                      iss="accounts.google.com", sub="subject-" + uuid.uuid4().hex, exp=time.time() + 300)
+        with self.google_response(**claims):
+            rejected = self.client.post("/api/auth/google", json={"credential": "test-token"})
+        self.assertEqual(rejected.status_code, 409)
+        self.assertIn("password", rejected.json()["detail"].lower())
+        self.assertNotIn("access_token", rejected.json())
+        claims["email"] = "google-" + uuid.uuid4().hex + "@example.com"
+        with self.google_response(**claims):
+            registered = self.client.post("/api/auth/google", json={"credential": "test-token"})
+            repeated = self.client.post("/api/auth/google", json={"credential": "test-token"})
+        self.assertEqual(registered.status_code, 200)
+        self.assertEqual(repeated.status_code, 200)
+        self.assertEqual(registered.json()["user_id"], repeated.json()["user_id"])
+        with SessionLocal() as db:
+            user = db.get(User, registered.json()["user_id"])
+            self.assertEqual(user.google_sub, claims["sub"])
+            self.assertTrue(user.email_verified)
+
+    def test_google_missing_client_configuration_fails_closed(self):
+        with patch.object(main, "GOOGLE_CLIENT_ID", ""), patch("google.oauth2.id_token.verify_oauth2_token") as verify:
+            response = self.client.post("/api/auth/google", json={"credential": "test-token"})
+        verify.assert_not_called()
+        self.assertEqual(response.status_code, 503)
+        self.assertNotIn("access_token", response.json())
+
     def test_profile_roundtrip_and_user_isolation(self):
         response = self.profile(full_name="Audit Candidate", technical_skills=["Python", "SQL"], degree="BSc", career_goals="Build systems")
         self.assertEqual(response.status_code, 200, response.text)

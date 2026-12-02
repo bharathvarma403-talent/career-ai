@@ -13,7 +13,10 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional, Dict, Any
 
-from fastapi import FastAPI, HTTPException, Depends, UploadFile, File, Query, status as status_codes
+from fastapi import FastAPI, HTTPException, Depends, UploadFile, File, Query, Request, status as status_codes
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import request_validation_exception_handler
+from backend.google_identity import verify_google_identity, InvalidGoogleIdentity, GoogleIdentityUnavailable
 from fastapi.security import OAuth2PasswordBearer
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -56,6 +59,12 @@ app = FastAPI(
     description="AI-powered career guidance and resume feedback chatbot",
     version="1.0.0"
 )
+
+@app.exception_handler(RequestValidationError)
+async def invalid_auth_input(request: Request, exc: RequestValidationError):
+    if request.url.path == "/api/auth/google":
+        return JSONResponse(status_code=401, content={"detail": "A valid Google ID token is required"})
+    return await request_validation_exception_handler(request, exc)
 
 # CORS configuration
 app.add_middleware(
@@ -231,62 +240,31 @@ def login(user_data: UserLogin, db: Session = Depends(get_db)):
 
 @app.post("/api/auth/google", response_model=UserLoginResponse)
 def google_auth(auth_data: GoogleAuthRequest, db: Session = Depends(get_db)):
-    """Authenticate or register a user via Google OAuth."""
-    email: Optional[str] = None
-    name: Optional[str] = None
+    """Sign in using Google's verified subject; never link accounts by email."""
+    try:
+        identity = verify_google_identity(auth_data.credential, GOOGLE_CLIENT_ID)
+    except InvalidGoogleIdentity:
+        raise HTTPException(status_code=401, detail="Invalid Google ID token") from None
+    except GoogleIdentityUnavailable:
+        raise HTTPException(status_code=503, detail="Google sign-in is unavailable. Please retry.") from None
+    except Exception:
+        raise HTTPException(status_code=503, detail="Google verification is unavailable. Please retry.") from None
 
-    # 1. Verify via Google ID token if provided
-    if auth_data.credential:
-        try:
-            req_url = f"https://oauth2.googleapis.com/tokeninfo?id_token={auth_data.credential}"
-            req = urllib.request.Request(req_url, headers={"User-Agent": "CareerAI/1.0"})
-            with urllib.request.urlopen(req, timeout=5) as resp:
-                if resp.status == 200:
-                    payload = json.loads(resp.read().decode())
-                    email = payload.get("email")
-                    name = payload.get("name")
-        except Exception as e:
-            logger.warning(f"Google ID token verification failed: {e}")
-
-    # 2. Verify via Google access token if provided
-    if not email and auth_data.access_token:
-        try:
-            req = urllib.request.Request(
-                "https://www.googleapis.com/oauth2/v3/userinfo",
-                headers={"Authorization": f"Bearer {auth_data.access_token}", "User-Agent": "CareerAI/1.0"}
-            )
-            with urllib.request.urlopen(req, timeout=5) as resp:
-                if resp.status == 200:
-                    payload = json.loads(resp.read().decode())
-                    email = payload.get("email")
-                    name = payload.get("name")
-        except Exception as e:
-            logger.warning(f"Google access token verification failed: {e}")
-
-    # 3. Direct / demo Google identity fallback
-    if not email and auth_data.email:
-        clean_email = str(auth_data.email).strip().lower()
-        if "@" in clean_email:
-            email = clean_email
-            name = auth_data.name or clean_email.split("@")[0].replace(".", " ").title()
-
-    if not email:
-        raise HTTPException(
-            status_code=status_codes.HTTP_400_BAD_REQUEST,
-            detail="Unable to verify Google credentials. Please try signing in again."
-        )
-
-    # Normalize email
-    email = email.lower()
-
-    # Look up existing user
-    user = db.query(User).filter(User.email == email).first()
+    email = identity["email"].lower()
+    subject = identity["sub"]
+    name = identity.get("name")
+    user = db.query(User).filter(User.google_sub == subject).first()
     if not user:
+        existing = db.query(User).filter(User.email == email).first()
+        if existing:
+            raise HTTPException(status_code=409, detail="This email already has an account. Please sign in with your password.")
         random_pw = secrets.token_urlsafe(32)
         hashed_pw = hash_password(random_pw)
         user = User(
             email=email,
-            hashed_password=hashed_pw
+            hashed_password=hashed_pw,
+            google_sub=subject,
+            email_verified=True,
         )
         db.add(user)
         db.commit()
@@ -299,6 +277,8 @@ def google_auth(auth_data: GoogleAuthRequest, db: Session = Depends(get_db)):
         db.add(user_profile)
         db.commit()
 
+    if not user.is_active:
+        raise HTTPException(status_code=403, detail="Inactive user account")
     access_token = create_access_token(subject=str(user.id))
 
     return UserLoginResponse(
