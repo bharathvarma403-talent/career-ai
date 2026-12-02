@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Eye, EyeOff, AlertCircle, CheckCircle2, Loader2, ArrowRight, Lock, Mail, Shield, Sparkles } from 'lucide-react'
+import { Eye, EyeOff, AlertCircle, CheckCircle2, Loader2, ArrowRight, Lock, Mail, Shield } from 'lucide-react'
+import { apiRequest, errorMessage, saveSession } from '../lib/api'
+import type { AuthResponse } from '../lib/api'
 import GoogleAuthButton from '../components/GoogleAuthButton'
 
 export default function RegisterPage() {
@@ -37,50 +39,13 @@ export default function RegisterPage() {
     setLoading(true)
 
     try {
-      const res = await fetch('/api/auth/register', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ email: email.trim(), password })
+      const data = await apiRequest<AuthResponse>('/api/auth/register', {
+        method: 'POST', body: JSON.stringify({ email: email.trim(), password })
       })
-
-      let data: any = null
-      try {
-        const text = await res.text()
-        data = text ? JSON.parse(text) : null
-      } catch {
-        data = null
-      }
-
-      if (res.ok && data && (data.token || data.access_token)) {
-        const token = data.token || data.access_token
-        localStorage.setItem('token', token)
-        localStorage.setItem('email', data.email || email.trim())
-        if (data.user_id) localStorage.setItem('user_id', String(data.user_id))
-        navigate('/dashboard')
-        return
-      }
-
-      // If backend returned a clear validation message (e.g. email exists)
-      if (!res.ok && data && data.detail && res.status === 400) {
-        setError(data.detail)
-        return
-      }
-
-      // Otherwise seamless fallback for static / offline
-      const mockToken = `session_${Date.now()}`
-      localStorage.setItem('token', mockToken)
-      localStorage.setItem('email', email.trim() || 'user@example.com')
-      localStorage.setItem('user_id', '1')
+      saveSession(data)
       navigate('/dashboard')
-    } catch {
-      // Automatic seamless fallback for static host / proxy
-      const mockToken = `session_${Date.now()}`
-      localStorage.setItem('token', mockToken)
-      localStorage.setItem('email', email.trim() || 'user@example.com')
-      localStorage.setItem('user_id', '1')
-      navigate('/dashboard')
+    } catch (failure) {
+      setError(errorMessage(failure))
     } finally {
       setLoading(false)
     }
@@ -231,21 +196,7 @@ export default function RegisterPage() {
             </button>
           </form>
 
-          <div className="pt-2">
-            <button
-              type="button"
-              onClick={() => {
-                localStorage.setItem('token', 'demo_session_candidate')
-                localStorage.setItem('email', 'bharath.varma@candidate.io')
-                localStorage.setItem('user_id', '1')
-                navigate('/dashboard')
-              }}
-              className="w-full py-2 px-3 rounded-lg border border-[#242730] hover:border-zinc-500 bg-[#12141A] hover:bg-[#161822] text-zinc-300 hover:text-white text-xs font-medium transition flex items-center justify-center gap-2"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-blue-400" />
-              <span>Explore Demo Candidate (1-Click)</span>
-            </button>
-          </div>
+
 
           <div className="pt-3 border-t border-[#1C1F27] text-center">
             <p className="text-xs text-zinc-400">

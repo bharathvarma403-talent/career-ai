@@ -239,11 +239,18 @@ class CareerRecommendationResponse(CareerRecommendationCreate):
 
 # Chat schemas
 class ChatMessageCreate(BaseModel):
-    role: str  # user or assistant
-    content: str
+    content: str = Field(min_length=1, max_length=10000)
+
+    @field_validator("content")
+    @classmethod
+    def nonempty_content(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Message must not be empty")
+        return value.strip()
 
 
 class ChatMessageResponse(ChatMessageCreate):
+    role: Literal["user", "assistant"]
     id: int
     conversation_id: int
     timestamp: datetime

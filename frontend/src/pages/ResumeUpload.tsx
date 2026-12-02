@@ -1,4 +1,5 @@
 import { useState, useRef } from 'react'
+import { apiRequest, errorMessage } from '../lib/api'
 import { useNavigate } from 'react-router-dom'
 import {
   Upload,
@@ -19,7 +20,6 @@ export default function ResumeUpload() {
   const [uploadStage, setUploadStage] = useState<string>('')
   const [error, setError] = useState<string | null>(null)
 
-  const token = localStorage.getItem('token')
 
   const handleDragOver = (e: React.DragEvent) => {
     e.preventDefault()
@@ -47,7 +47,7 @@ export default function ResumeUpload() {
 
   const validateAndSetFile = (selectedFile: File) => {
     setError(null)
-    const validExtensions = ['.pdf', '.docx', '.doc']
+    const validExtensions = ['.pdf', '.docx']
     const name = selectedFile.name.toLowerCase()
     const isValidExt = validExtensions.some((ext) => name.endsWith(ext))
 
@@ -75,12 +75,6 @@ export default function ResumeUpload() {
     setUploading(true)
     setUploadStage('Uploading document...')
 
-    try {
-      localStorage.setItem('last_uploaded_filename', file.name)
-    } catch {
-      // Ignore
-    }
-
     const formData = new FormData()
     formData.append('file', file)
 
@@ -93,45 +87,14 @@ export default function ResumeUpload() {
     }, 3200)
 
     try {
-      const res = await fetch('/api/resumes/upload', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`
-        },
-        body: formData
-      })
-
-      clearTimeout(stageTimer1)
-      clearTimeout(stageTimer2)
-
-      let data: any = {}
-      try {
-        const text = await res.text()
-        data = text ? JSON.parse(text) : {}
-      } catch {
-        data = {}
-      }
-
-      if (!res.ok) {
-        if (data.detail) {
-          throw new Error(data.detail)
-        }
-        // If static host or serverless cold start returns 404/405, provide fallback analysis view
-        if (res.status === 405 || res.status === 404 || res.status === 502) {
-          navigate('/analysis/1')
-          return
-        }
-        throw new Error(`Upload server error (${res.status}).`)
-      }
-
-      const resumeId = data.resume_id || data.id || 1
-      navigate(`/analysis/${resumeId}`)
-    } catch (err: any) {
-      clearTimeout(stageTimer1)
-      clearTimeout(stageTimer2)
-      // If network fails (e.g. offline), smoothly navigate to analysis sample
-      navigate('/analysis/1')
+      const data = await apiRequest<{id: number; status: string}>('/api/resumes/upload', {method: 'POST', body: formData})
+      if (!data || !Number.isInteger(data.id) || data.status !== 'processed') throw new Error('Resume processing failed. Please retry.')
+      navigate(`/analysis/${data.id}`)
+    } catch (failure) {
+      setError(errorMessage(failure))
     } finally {
+      clearTimeout(stageTimer1)
+      clearTimeout(stageTimer2)
       setUploading(false)
     }
   }

@@ -1,3 +1,4 @@
+import { clearSession } from '../lib/api'
 import { useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import {
@@ -20,9 +21,7 @@ export default function Navbar() {
   const userEmail = localStorage.getItem('email')
 
   const handleLogout = () => {
-    localStorage.removeItem('token')
-    localStorage.removeItem('user_id')
-    localStorage.removeItem('email')
+    clearSession()
     setMobileMenuOpen(false)
     navigate('/login')
   }

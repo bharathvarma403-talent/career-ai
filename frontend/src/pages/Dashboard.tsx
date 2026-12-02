@@ -1,3 +1,4 @@
+import { apiRequest, errorMessage } from '../lib/api'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
@@ -47,9 +48,11 @@ interface CareerRecs {
 
 export default function Dashboard() {
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [attempt, setAttempt] = useState(0)
   const [profile, setProfile] = useState<ProfileData | null>(null)
   const [resumes, setResumes] = useState<ResumeItem[]>([])
-  const [latestAnalysis, setLatestAnalysis] = useState<any | null>(null)
+  const [latestAnalysis, setLatestAnalysis] = useState<ResumeItem['analysis'] | null>(null)
   const [careerRecs, setCareerRecs] = useState<CareerRecs | null>(null)
   const [conversationCount, setConversationCount] = useState<number>(0)
 
@@ -63,69 +66,36 @@ export default function Dashboard() {
         return
       }
 
-      const headers = { Authorization: `Bearer ${token}` }
-
-      const safeFetchJson = async (url: string, fallback: any) => {
-        try {
-          const r = await fetch(url, { headers })
-          if (!r.ok) return fallback
-          const t = await r.text()
-          return t ? JSON.parse(t) : fallback
-        } catch {
-          return fallback
-        }
-      }
-
       try {
-        const [profData, resumesData, careerData, chatData] = await Promise.allSettled([
-          safeFetchJson('/api/profile', null),
-          safeFetchJson('/api/resumes', []),
-          safeFetchJson('/api/career/recommendations', null),
-          safeFetchJson('/api/chat/conversations', [])
+        setError('')
+        const [profile, resumes, careers, conversations] = await Promise.all([
+          apiRequest<ProfileData & {desired_job_roles?: string[]}>('/api/profile'),
+          apiRequest<ResumeItem[]>('/api/resumes'),
+          apiRequest<Array<CareerRecs & {match_percentage?: number}>>('/api/career/recommendations'),
+          apiRequest<Array<{id: number}>>('/api/chat/conversations')
         ])
-
-        if (profData.status === 'fulfilled' && profData.value) {
-          setProfile(profData.value)
-        } else {
-          // Check local cached profile
-          const cachedProfile = localStorage.getItem('career_ai_profile')
-          if (cachedProfile) {
-            try {
-              setProfile(JSON.parse(cachedProfile))
-            } catch {
-              // Ignore
-            }
-          }
+        setProfile({...profile, target_role: profile.desired_job_roles?.[0]})
+        setResumes(resumes)
+        setConversationCount(conversations.length)
+        setCareerRecs(careers[0] ? {...careers[0], fit_percentage: careers[0].match_percentage} : null)
+        if (resumes[0]?.status === 'processed') {
+          const analysis = await apiRequest<{overall_score: number; section_scores: Record<string, number>; detected_mistakes: Array<{category: string; severity: string; message: string; suggestion: string}>}>(`/api/resumes/${resumes[0].id}/analysis`)
+          setLatestAnalysis({overall_score: analysis.overall_score,
+            formatting_score: analysis.section_scores.contact_info ?? 0,
+            impact_score: analysis.section_scores.projects ?? 0,
+            experience_score: analysis.section_scores.work_experience ?? 0,
+            skills_score: analysis.section_scores.skills ?? 0,
+            issues: analysis.detected_mistakes.map(issue => ({category: issue.category, severity: issue.severity, description: issue.message, recommendation: issue.suggestion}))})
         }
-
-        if (chatData.status === 'fulfilled' && Array.isArray(chatData.value)) {
-          setConversationCount(chatData.value.length)
-        }
-
-        if (careerData.status === 'fulfilled' && careerData.value) {
-          setCareerRecs(careerData.value)
-        }
-
-        if (resumesData.status === 'fulfilled' && Array.isArray(resumesData.value) && resumesData.value.length > 0) {
-          const list = resumesData.value
-          setResumes(list)
-          const latest = list[0]
-          if (latest.analysis) {
-            setLatestAnalysis(latest.analysis)
-          } else {
-            const aData = await safeFetchJson(`/api/resumes/${latest.id}/analysis`, null)
-            if (aData) setLatestAnalysis(aData)
-          }
-        }
-      } catch (err) {
-        console.error('Failed to load dashboard:', err)
+      } catch (failure) {
+        setError(errorMessage(failure))
       } finally {
         setLoading(false)
       }
     }
 
     loadDashboardData()
-  }, [token])
+  }, [token, attempt])
 
   if (loading) {
     return (
@@ -135,6 +105,8 @@ export default function Dashboard() {
       </div>
     )
   }
+
+  if (error) return <div className="p-8"><p role="alert">{error}</p><button onClick={() => setAttempt(value => value + 1)}>Retry</button></div>
 
   const technicalSkillsCount = Array.isArray(profile?.technical_skills)
     ? profile.technical_skills.length
@@ -259,13 +231,7 @@ export default function Dashboard() {
                   <Upload className="w-3.5 h-3.5" />
                   <span>Upload Resume</span>
                 </Link>
-                <Link
-                  to="/analysis/1"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-medium text-zinc-300 bg-[#141519] hover:bg-[#1A1C22] border border-[#262830] transition"
-                >
-                  <ArrowUpRight className="w-3.5 h-3.5 text-zinc-400" />
-                  <span>View Sample Audit</span>
-                </Link>
+                
               </div>
             </div>
           ) : (

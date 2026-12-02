@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from 'react'
+import { useEffect, useState, useRef, useCallback } from 'react'
 import {
   Send,
   Plus,
@@ -11,7 +11,7 @@ import {
   Bot,
   X
 } from 'lucide-react'
-import { apiRequest } from '../lib/api'
+import { apiRequest, errorMessage } from '../lib/api'
 
 interface ChatMessage {
   id?: number | string
@@ -32,91 +32,6 @@ const GUIDED_STARTERS = [
   'Help me rewrite a bullet point with metrics.',
   'What system design questions come up in interviews?'
 ]
-
-function getSmartCareerAdvice(prompt: string): string {
-  const q = prompt.toLowerCase()
-  if (q.includes('bullet') || q.includes('rewrite') || q.includes('metric') || q.includes('xyz')) {
-    return `### High-Impact Bullet Point Framework (Google XYZ)
-
-To turn standard duties into compelling achievements, use the **XYZ Formula**:
-> **Accomplished [X], as measured by [Y], by doing [Z].**
-
-**Before & After Examples:**
-* **Before:** "Worked on backend APIs and optimized database queries."
-* **After:** "Architected 6 asynchronous FastAPI endpoints and indexed PostgreSQL schemas, reducing p95 database query latency by 42% across 200k daily requests."
-
-* **Before:** "Responsible for front-end redesign."
-* **After:** "Spearheaded frontend migration to React 18 and Tailwind CSS, increasing page performance score from 61 to 94 on Google Lighthouse."
-
-**Core Checklist:**
-1. Start each bullet with a strong past-tense action verb (*Architected, Spearheaded, Refactored*).
-2. Incorporate at least one quantified scale metric (*latency, revenue, test coverage, team size*).
-3. Explicitly state the modern tools and frameworks used.`
-  }
-
-  if (q.includes('ai') || q.includes('machine learning') || q.includes('ml') || q.includes('vector') || q.includes('rag')) {
-    return `### 2026 AI / Machine Learning Engineer Roadmap
-
-Here is the essential skill stack for modern AI Engineering:
-
-1. **Foundations & Core Frameworks:**
-   * Python (async, type hints, Pydantic v2)
-   * PyTorch & HuggingFace Transformers
-   * FastAPI & Docker containerization
-
-2. **Retrieval-Augmented Generation (RAG):**
-   * Vector Databases (Qdrant, Pinecone, pgvector)
-   * Advanced chunking, hybrid search (BM25 + Dense embeddings), reranking (Cohere Rerank)
-   * Evaluation frameworks (Ragas, TruLens) to measure hallucination and context relevance
-
-3. **Production Optimization:**
-   * Efficient inference engines (vLLM, TensorRT-LLM)
-   * Structured outputs via JSON schema enforcement (Instructor, Outlines)
-   * Caching layers (Redis Semantic Cache) to reduce token expenditure
-
-**Recommended Next Step:**
-Build an end-to-end RAG system with citation tracking and publish your architecture diagram and benchmark results on GitHub.`
-  }
-
-  if (q.includes('system design') || q.includes('interview') || q.includes('architect')) {
-    return `### 4-Step Technical System Design Framework
-
-When tackling system design interviews, structure your response methodically:
-
-1. **Scope the Problem (5 mins):**
-   * Functional requirements: What are the 2-3 core user actions?
-   * Non-functional requirements: Scale (DAU, QPS, Read vs Write ratio), Latency SLA (p99 < 100ms), Availability (99.99%).
-
-2. **High-Level Design (10-15 mins):**
-   * API Gateway / Reverse Proxy (Nginx, Envoy)
-   * Stateless Application Tier (FastAPI/Node instances behind Load Balancer)
-   * Primary Database Choice (PostgreSQL for ACID relational data, DynamoDB/Cassandra for write-heavy key-value)
-
-3. **Component Deep Dive (15 mins):**
-   * Caching Strategy: Redis Look-Aside cache with TTL & Cache Invalidation policy
-   * Asynchronous Processing: Message queues (Kafka, RabbitMQ, SQS) for decoupling heavy tasks
-   * Database Sharding: Partitioning by user_id or hash ring
-
-4. **Bottlenecks & Trade-offs (5 mins):**
-   * Single Points of Failure (SPOF)
-   * Rate limiting (Token Bucket algorithm) and circuit breakers.`
-  }
-
-  return `### Strategic Career Assessment
-
-Regarding: **"${prompt}"**
-
-Here are the key recommendations based on current tech hiring trends:
-
-1. **Market Positioning:**
-   * Focus on depth over breadth. Hiring managers favor candidates who demonstrate complete ownership of full-cycle features over surface-level knowledge of 15 tools.
-2. **Resume Alignment:**
-   * Ensure your top 3 project bullets directly reflect the primary tech stack listed in job descriptions for your target role.
-3. **Portfolio & Verification:**
-   * Public code speaks louder than buzzwords. Include clean README architecture diagrams, unit tests, and live demo links for your key projects.
-
-Feel free to ask for specific bullet point rewrites, system design drill problems, or interview practice questions!`
-}
 
 export default function Chatbot() {
   const [conversations, setConversations] = useState<ConversationItem[]>([])
@@ -139,157 +54,63 @@ export default function Chatbot() {
     scrollToBottom()
   }, [messages, sending])
 
-  useEffect(() => {
-    async function initChat() {
-      if (!token) return
-      setLoading(true)
+  const loadMessages = useCallback(async (convId: number) => {
+    try {
+      const data = await apiRequest<ChatMessage[]>(`/api/chat/conversations/${convId}/messages`)
+      if (!Array.isArray(data)) throw new Error('Invalid conversation response. Please retry.')
+      setMessages(data)
+      setError(null)
+    } catch (failure) { setMessages([]); setError(errorMessage(failure)) }
+  }, [])
 
+  useEffect(() => {
+    let active = true
+    async function load() {
+      setLoading(true)
       try {
         const list = await apiRequest<ConversationItem[]>('/api/chat/conversations')
-        if (Array.isArray(list) && list.length > 0) {
-          setConversations(list)
-          setActiveConversationId(list[0].id)
-          await loadMessages(list[0].id)
-          return
-        }
-      } catch (err: any) {
-        console.warn('Could not load existing conversations:', err?.message)
-      } finally {
-        setLoading(false)
-      }
-
-      // No past conversations exist, or server is offline.
-      // Do NOT trigger an automatic POST request on page load!
-      // Provide clean initial state ready for user prompt:
-      setConversations([])
-      setActiveConversationId(null)
-      setMessages([
-        {
-          role: 'assistant',
-          content:
-            "Hi! I'm your Career AI mentor. I can help you improve your resume bullets, analyze skill gaps for your target role, or prepare for technical interviews. What would you like to work on?"
-        }
-      ])
+        if (!Array.isArray(list)) throw new Error('Invalid conversation list. Please retry.')
+        if (!active) return
+        setConversations(list)
+        if (list[0]) { setActiveConversationId(list[0].id); await loadMessages(list[0].id) }
+      } catch (failure) { if (active) setError(errorMessage(failure)) }
+      finally { if (active) setLoading(false) }
     }
-
-    initChat()
-  }, [token])
+    void load()
+    return () => { active = false }
+  }, [token, loadMessages])
 
   const createNewConversation = () => {
-    // Explicit user action: start fresh chat thread without sending premature POST
     setActiveConversationId(null)
-    setMessages([
-      {
-        role: 'assistant',
-        content:
-          "Starting a fresh conversation. What career goals or interview topics would you like to explore?"
-      }
-    ])
+    setMessages([])
+    setError(null)
     setSidebarOpen(false)
-  }
-
-  const loadMessages = async (convId: number) => {
-    if (!token) return
-    try {
-      const msgs = await apiRequest<ChatMessage[]>(`/api/chat/conversations/${convId}/messages`)
-      if (Array.isArray(msgs) && msgs.length > 0) {
-        setMessages(msgs)
-      } else {
-        setMessages([
-          {
-            role: 'assistant',
-            content: "Ask a question about your resume, career path, or interview prep."
-          }
-        ])
-      }
-    } catch (err: any) {
-      console.warn('Failed to load messages for conversation:', err?.message)
-      setMessages([
-        {
-          role: 'assistant',
-          content: "Hi! How can I assist you with your career or resume today?"
-        }
-      ])
-    }
   }
 
   const handleSendMessage = async (textToSend?: string) => {
     const text = (textToSend || inputMessage).trim()
     if (!text || sending) return
-
-    setInputMessage('')
-    setError(null)
-    setSidebarOpen(false)
-
-    const userMsg: ChatMessage = { role: 'user', content: text }
-    setMessages((prev) => [...prev, userMsg])
     setSending(true)
-
+    setError(null)
     try {
-      let currentConvId = activeConversationId
-
-      // If no active thread exists yet, create it on first message submission
-      if (!currentConvId && token) {
-        try {
-          const newConv = await apiRequest<ConversationItem>('/api/chat/conversations', {
-            method: 'POST',
-            body: JSON.stringify({ title: text.slice(0, 32) || 'Career Chat' })
-          })
-          if (newConv && newConv.id) {
-            currentConvId = newConv.id
-            setActiveConversationId(newConv.id)
-            setConversations((prev) => [newConv, ...prev.filter((c) => c.id !== newConv.id)])
-          }
-        } catch (convErr: any) {
-          console.warn('Backend conversation creation failed, using local session:', convErr?.message)
-          const localConv: ConversationItem = {
-            id: Date.now(),
-            title: text.slice(0, 32) || 'Career Chat',
-            created_at: new Date().toISOString()
-          }
-          currentConvId = localConv.id
-          setActiveConversationId(localConv.id)
-          setConversations((prev) => [localConv, ...prev])
-        }
+      let id = activeConversationId
+      if (id === null) {
+        const conversation = await apiRequest<ConversationItem>('/api/chat/conversations', {method: 'POST'})
+        if (!conversation || !Number.isInteger(conversation.id)) throw new Error('Conversation could not be created. Please retry.')
+        id = conversation.id
+        setActiveConversationId(id)
+        setConversations(previous => [conversation, ...previous])
       }
-
-      // If connected to live server thread, request assistant reply
-      if (token && currentConvId && typeof currentConvId === 'number' && currentConvId < 10000000000) {
-        try {
-          const data = await apiRequest<{ response?: string; content?: string }>(
-            `/api/chat/conversations/${currentConvId}/messages`,
-            {
-              method: 'POST',
-              body: JSON.stringify({ content: text })
-            }
-          )
-          if (data && (data.response || data.content)) {
-            const assistantMsg: ChatMessage = {
-              role: 'assistant',
-              content: data.response || data.content
-            }
-            setMessages((prev) => [...prev, assistantMsg])
-            return
-          }
-        } catch (msgErr: any) {
-          console.warn('Live API response failed, activating client career advisor:', msgErr?.message)
-        }
+      const reply = await apiRequest<ChatMessage>(`/api/chat/conversations/${id}/messages`, {
+        method: 'POST', body: JSON.stringify({content: text})
+      })
+      if (!reply || reply.role !== 'assistant' || typeof reply.content !== 'string' || !reply.content.trim()) {
+        throw new Error('Invalid assistant response. Please retry.')
       }
-
-      // Fallback: intelligent career response
-      const fallbackReply = getSmartCareerAdvice(text)
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: 'assistant',
-          content: fallbackReply
-        }
-      ])
-    } catch (err: any) {
-      setError(err?.message || 'Chat service is temporarily unavailable.')
-    } finally {
-      setSending(false)
-    }
+      setMessages(previous => [...previous, {role: 'user', content: text}, reply])
+      setInputMessage('')
+    } catch (failure) { setError(errorMessage(failure)); setInputMessage(text) }
+    finally { setSending(false) }
   }
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -308,7 +129,7 @@ export default function Chatbot() {
           if (!trimmed) return <div key={idx} className="h-1" />
 
           if (trimmed.startsWith('* ') || trimmed.startsWith('- ') || trimmed.startsWith('• ')) {
-            const bulletText = trimmed.replace(/^[\*\-•]\s*/, '')
+            const bulletText = trimmed.replace(/^[*\-•]\s*/, '')
             return (
               <div key={idx} className="flex items-start gap-2 pl-1">
                 <span className="text-zinc-500 mt-1 shrink-0">•</span>

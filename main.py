@@ -224,7 +224,7 @@ def register(user_data: UserRegister, db: Session = Depends(get_db)):
 def login(user_data: UserLogin, db: Session = Depends(get_db)):
     """Login user."""
     user = authenticate_user(user_data.email, user_data.password, db)
-    if not user:
+    if not user or not user.is_active:
         raise HTTPException(
             status_code=status_codes.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password"
@@ -915,6 +915,8 @@ def send_message(
             detail="Conversation not found"
         )
     
+    ai_reply_text = generate_ai_chat_reply(conversation_id, message_data.content, current_user, db)
+
     # Save user message
     user_message = ChatMessage(
         conversation_id=conversation_id,
@@ -925,8 +927,6 @@ def send_message(
     db.commit()
     db.refresh(user_message)
     
-    # Generate AI response
-    ai_reply_text = generate_ai_chat_reply(conversation_id, message_data.content, current_user, db)
     
     # Save assistant message
     ai_message = ChatMessage(
@@ -1015,65 +1015,21 @@ Guidelines:
 4. Never invent qualifications or experience not present in the profile.
 5. Provide text only without raw Markdown code blocks."""
 
-    # Try calling Gemini
-    if GEMINI_API_KEY:
-        try:
-            import requests
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL or 'gemini-flash-latest'}:generateContent?key={GEMINI_API_KEY}"
-            resp = requests.post(url, json={"contents": [{"parts": [{"text": prompt}]}]}, timeout=6.0)
-            if resp.status_code == 200:
-                data = resp.json()
-                text = data["candidates"][0]["content"]["parts"][0]["text"]
-                if text:
-                    return text.strip()
-        except Exception as e:
-            logger.warning(f"Gemini API call failed in chat: {e}. Using intelligent fallback.")
-
-    # Fallback response
-    return fallback_chat_response(user_message, profile, analysis)
-
-def fallback_chat_response(user_message: str, profile: Optional[UserProfile], analysis: Optional[ResumeAnalysis]) -> str:
-    """Intelligent deterministic response when AI API is unavailable."""
-    msg = user_message.lower()
-    
-    if any(k in msg for k in ["resume", "score", "feedback", "cv"]):
-        if analysis and analysis.overall_score:
-            return (
-                f"Your latest uploaded resume received an overall score of {analysis.overall_score}/100. "
-                f"Key strengths noted: {analysis.strengths or 'Good structure'}. "
-                f"Areas to improve: {analysis.weaknesses or 'Expand on quantifiable achievements'}. "
-                f"Would you like advice on tailoring your resume for a specific job title?"
-            )
-        return (
-            "You haven't uploaded a resume yet, or analysis is still in progress. "
-            "Head to the Resume Upload page to get your ATS compatibility and section-by-section breakdown!"
-        )
-    
-    if any(k in msg for k in ["skill", "gap", "learn", "study"]):
-        if profile and profile.technical_skills:
-            skills = ", ".join(profile.technical_skills if isinstance(profile.technical_skills, list) else [str(profile.technical_skills)])
-            return (
-                f"You currently have these skills in your profile: {skills}. "
-                f"To accelerate your career growth, I recommend focusing on building portfolio projects that combine these skills "
-                f"with automated testing and cloud deployments."
-            )
-        return (
-            "To get tailored skill recommendations, complete your profile with your current skills and target job roles. "
-            "What specific technology or field are you interested in mastering?"
-        )
-
-    if any(k in msg for k in ["interview", "questions", "prepare"]):
-        return (
-            "For interview preparation, focus on the STAR method (Situation, Task, Action, Result) for behavioral questions. "
-            "For technical questions, practice articulating your problem-solving process out loud. "
-            "What type of role are you interviewing for?"
-        )
-
-    name = profile.full_name if profile and profile.full_name else "there"
-    return (
-        f"Hello {name}! I am your Career AI advisor. I can help you evaluate your resume, identify skill gaps for your dream jobs, "
-        f"and prepare for upcoming interviews. What would you like to work on today?"
-    )
+    if not GEMINI_API_KEY:
+        raise HTTPException(status_code=503, detail="Career AI is unavailable. Please retry.")
+    try:
+        import requests
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL or 'gemini-flash-latest'}:generateContent"
+        response = requests.post(url, headers={"x-goog-api-key": GEMINI_API_KEY},
+                                 json={"contents": [{"parts": [{"text": prompt}]}]}, timeout=6.0)
+        if response.status_code != 200:
+            raise ValueError("Provider unavailable")
+        reply = response.json()["candidates"][0]["content"]["parts"][0]["text"]
+        if not isinstance(reply, str) or not reply.strip():
+            raise ValueError("Empty provider response")
+        return reply.strip()
+    except Exception:
+        raise HTTPException(status_code=503, detail="Career AI is unavailable. Please retry.") from None
 
 
 # --- Health Check ---

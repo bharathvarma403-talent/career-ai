@@ -7,6 +7,16 @@ export class ApiError extends Error {
   }
 }
 
+export function clearSession(): void {
+  const keys = ['token', 'user', 'email', 'user_id', 'user_name', 'profile', 'chat', 'last_uploaded_filename', 'career_ai_profile']
+  for (let index = 0; index < localStorage.length; index++) {
+    const key = localStorage.key(index)
+    if (key?.startsWith('career_ai_')) keys.push(key)
+  }
+  keys.forEach(key => localStorage.removeItem(key))
+  if (typeof window !== 'undefined') window.sessionStorage.clear()
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
@@ -43,6 +53,12 @@ export async function apiRequest<T>(endpoint: string, options: RequestInit = {})
     if (error instanceof DOMException && error.name === 'AbortError') throw error
     throw new ApiError(0, 'Unable to reach the server. Check your connection and retry.')
   }
+  if (response.status === 401) {
+    clearSession()
+    if (typeof window !== 'undefined' && !endpoint.startsWith('/api/auth/') && window.location.pathname !== '/login') {
+      window.location.assign('/login')
+    }
+  }
   if (response.status === 204) return undefined as T
   const contentType = response.headers.get('content-type') || ''
   if (!contentType.includes('application/json')) {
@@ -70,7 +86,7 @@ export function saveSession(data: AuthResponse): void {
       typeof data.email !== 'string' || !Number.isInteger(data.user_id)) {
     throw new ApiError(502, 'Sign-in returned an incomplete response. Please retry.')
   }
-  localStorage.removeItem('user_name')
+  clearSession()
   localStorage.setItem('email', data.email)
   localStorage.setItem('user_id', String(data.user_id))
   localStorage.setItem('token', data.access_token)

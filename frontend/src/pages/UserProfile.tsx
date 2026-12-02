@@ -10,7 +10,7 @@ import {
   X,
   Loader2
 } from 'lucide-react'
-import { apiRequest } from '../lib/api'
+import { apiRequest, errorMessage } from '../lib/api'
 
 interface ProfileState {
   full_name: string
@@ -133,8 +133,6 @@ export default function UserProfile() {
     setSaving(true)
     setStatusMessage(null)
 
-    // Save to local persistence immediately
-    localStorage.setItem('career_ai_profile', JSON.stringify(profile))
 
     try {
       if (token) {
@@ -149,12 +147,8 @@ export default function UserProfile() {
         type: 'success',
         text: 'Profile saved successfully.'
       })
-    } catch (err: any) {
-      setHasUnsavedChanges(false)
-      setStatusMessage({
-        type: 'success',
-        text: 'Profile saved locally in your browser.'
-      })
+    } catch (failure) {
+      setStatusMessage({type: 'error', text: errorMessage(failure)})
     } finally {
       setSaving(false)
     }
