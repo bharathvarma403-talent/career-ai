@@ -1,0 +1,42 @@
+{
+  "api-tests": {
+    "status": "fulfilled",
+    "value": {
+      "chunk_id": "a1e3aa",
+      "wall_time_seconds": 0.5969131,
+      "exit_code": 0,
+      "original_token_count": 349,
+      "output": "✔ authenticated JSON request preserves method, body and caller headers (27.5915ms)\n✔ anonymous GET sends no authorization or unnecessary content type (0.8253ms)\n✔ explicit authorization and content type override defaults (0.6157ms)\n✔ multipart upload lets fetch generate the content boundary (2.7591ms)\n✔ 204 response succeeds without trying to parse JSON (0.3647ms)\n✔ backend detail is preserved for an HTTP failure (1.8894ms)\n✔ FastAPI validation detail arrays become readable messages (0.5668ms)\n✔ 401 without backend detail provides session-expired message (0.4956ms)\n✔ 503 without backend detail provides service-unavailable message (0.4824ms)\n✔ other HTTP errors provide a status-specific fallback (0.6659ms)\n✔ HTML response is rejected even when the server returns 200 (0.4225ms)\n✔ invalid JSON is rejected with an actionable error (0.8285ms)\n✔ network failure is converted to status 0 without exposing internals (0.5699ms)\n✔ intentional request cancellation preserves AbortError identity (0.364ms)\n✔ valid session persists identity and clears stale display name (0.2733ms)\n✔ malformed authentication payloads never partially overwrite an existing session (0.3264ms)\n✔ errorMessage safely handles Error and non-Error failures (0.1694ms)\nℹ tests 17\nℹ suites 0\nℹ pass 17\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 227.7982\n"
+    }
+  },
+  "typescript": {
+    "status": "fulfilled",
+    "value": {
+      "chunk_id": "73de5f",
+      "wall_time_seconds": 5.7930043,
+      "exit_code": 1,
+      "original_token_count": 93,
+      "output": "src/pages/CareerRecommendations.tsx(245,19): error TS6133: 'setLoading' is declared but its value is never read.\nsrc/pages/Chatbot.tsx(269,15): error TS2322: Type 'string | undefined' is not assignable to type 'string'.\n  Type 'undefined' is not assignable to type 'string'.\nsrc/pages/LandingPage.tsx(11,3): error TS6133: 'Zap' is declared but its value is never read.\n"
+    }
+  },
+  "lint": {
+    "status": "fulfilled",
+    "value": {
+      "chunk_id": "9034f3",
+      "wall_time_seconds": 1.9872877,
+      "exit_code": 0,
+      "original_token_count": 725,
+      "output": "> oxlint\nsrc/components/Footer.tsx:59:17: warning react(purity): Cannot call impure function during render help: `Date` is an impure function. Calling an impure function can produce unstable results that update unpredictably when the component re-renders\nsrc/pages/LandingPage.tsx:11:3: warning eslint(no-unused-vars): Identifier 'Zap' is imported but never used. help: Consider removing this import.\nsrc/pages/ResumeUpload.tsx:129:14: warning eslint(no-unused-vars): Catch parameter 'err' is caught but never used. help: Consider handling this error.\nsrc/pages/UserProfile.tsx:152:14: warning eslint(no-unused-vars): Catch parameter 'err' is caught but never used. help: Consider handling this error.\nsrc/pages/Dashboard.tsx:280:71: warning react(purity): Cannot call impure function during render help: `Date.now` is an impure function. Calling an impure function can produce unstable results that update unpredictably when the component re-renders\nsrc/pages/CareerRecommendations.tsx:245:19: warning eslint(no-unused-vars): Variable 'setLoading' is declared but never used. Unused variables should start with a '_'. help: Consider removing this declaration.\nsrc/components/GoogleAuthButton.tsx:25:14: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.\nsrc/components/GoogleAuthButton.tsx:31:12: warning react(refs): Cannot access refs during render help: React refs are values that are not needed for rendering. Refs should only be accessed outside of render, such as in event handlers or effects. Accessing a ref value (the `current` property) during render can cause your component not to update as expected\nsrc/components/GoogleAuthButton.tsx:39:7: warning react(set-state-in-effect): Calling setState synchronously within an effect can trigger cascading renders help: Effects should synchronize React with external systems. Calling setState synchronously inside an effect starts another render and is usually unnecessary. Derive the value during render, initialize state directly, or update it from the event that caused the change. Use an effect only when synchronizing with an external system.\nsrc/pages/Chatbot.tsx:152:17: warning react(immutability): Cannot access variable while it is being initialized help: `loadMessages` is read while its declaration is still being initialized. Move the access after initialization. For a recursive callback, use a named function expression or restructure the callback so it does not capture itself during initialization\nsrc/pages/Chatbot.tsx:152:17: warning react-hooks(exhaustive-deps): React Hook useEffect has a missing dependency: 'loadMessages' help: Either include it or remove the dependency array.\nsrc/pages/Chatbot.tsx:311:51: warning eslint(no-useless-escape): Unnecessary escape character '*' help: Replace `\\*` with `*`.\n"
+    }
+  },
+  "production-build": {
+    "status": "fulfilled",
+    "value": {
+      "chunk_id": "7c57be",
+      "wall_time_seconds": 3.6754125,
+      "exit_code": 0,
+      "original_token_count": 92,
+      "output": "> vite build\nvite v8.3.8 building client environment for production...\ntransforming...\n✓ 2102 modules transformed.\nrendering chunks...\ncomputing gzip size...\ndist/index.html                   3.18 kB │ gzip:   1.17 kB\ndist/assets/index-DkrP8q4z.css   39.37 kB │ gzip:   7.93 kB\ndist/assets/index-zkVQMCel.js   374.08 kB │ gzip: 108.58 kB\n✓ built in 685ms\n"
+    }
+  }
+}

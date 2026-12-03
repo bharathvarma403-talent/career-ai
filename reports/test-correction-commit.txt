@@ -1,0 +1,16 @@
+tests: align with approved behavior
+
+1. Replace email/name-only Google success with rejection and no JWT.
+2. Replace canned chat success with exact mocked provider responses; require
+   503 and no assistant reply for disabled AI, timeout, or connection failure.
+3. Replace create_all schema-alteration expectation with Alembic baseline-to-head
+   upgrade, identity/source schema and unique-constraint checks, and downgrade.
+4. Replace contradictory DB fixtures with explicit production fail-fast and
+   development fallback; both assert connection credentials stay out of logs.
+5. Replace corrupt upload success with 422; specify 415/413 for unsupported and
+   oversized files, retain empty-file rejection, and add valid PDF/DOCX retrieval.
+6. Replace obsolete Google urllib mocks with verifier-boundary claim tests;
+   add real locally signed RSA verification and forged-signature rejection.
+
+Preserve all other regression tests and commit the previously untracked audit
+suite and isolation helpers. No application fixes in this commit.

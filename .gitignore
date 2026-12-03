@@ -5,7 +5,11 @@
 backend/.env
 backend/.env.local
 backend/.env.*.local
+frontend/.env
+frontend/.env.local
+frontend/.env.*.local
 !backend/.env.example
+!frontend/.env.example
 !.env.example
 *.env
 
