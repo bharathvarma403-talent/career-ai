@@ -26,12 +26,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from backend.storage import get_storage, StorageUnavailable
 from backend.uploads import read_validated_upload
+from sqlalchemy import text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from pydantic import EmailStr
 import jwt
 import bcrypt
 
-from backend.database import engine, SessionLocal, Base, init_db
+from backend.database import engine, SessionLocal, init_db, database_error_reason
 from backend.models import (
     User, UserProfile, Resume, ResumeAnalysis, ResumeIssue,
     Skill, UserSkill, SkillGap, CareerRecommendation,
@@ -47,13 +49,14 @@ from backend.schemas import (
     ChatMessageCreate, ChatMessageResponse, ChatConversationResponse
 )
 from backend.config import (
-    SECRET_KEY, ALGORITHM, ACCESS_TOKEN_EXPIRE_MINUTES,
+    APP_ENV, SECRET_KEY, ALGORITHM, ACCESS_TOKEN_EXPIRE_MINUTES,
     GEMINI_API_KEY, GEMINI_MODEL, UPLOAD_DIR, GOOGLE_CLIENT_ID
 )
 from backend.ai import analyze_resume_file, build_fallback_analysis, detect_resume_sections
 
-# Initialize database tables
-init_db()
+# Deployed databases use Alembic migrations.
+if APP_ENV == 'development':
+    init_db()
 
 # Setup logging
 logging.basicConfig(level=logging.INFO)
@@ -65,6 +68,12 @@ app = FastAPI(
     description="AI-powered career guidance and resume feedback chatbot",
     version="1.0.0"
 )
+
+@app.exception_handler(OperationalError)
+async def database_unavailable(request: Request, exc: OperationalError):
+    logger.error("Database unavailable: %s", database_error_reason(exc))
+    return JSONResponse(status_code=503, content={"detail": "Database unavailable. Please retry."})
+
 
 @app.exception_handler(RequestValidationError)
 async def invalid_auth_input(request: Request, exc: RequestValidationError):
@@ -1024,7 +1033,9 @@ Guidelines:
 
 @app.get("/api/health")
 def health_check():
-    """Health check endpoint."""
+    """Verify the runtime database connection without changing data."""
+    with engine.connect() as connection:
+        connection.execute(text("SELECT 1"))
     return {"status": "healthy", "message": "Career AI API is running"}
 
 

@@ -38,6 +38,15 @@ class ConfigurationAuditTests(unittest.TestCase):
         config = self.load_config(APP_ENV="production", SECRET_KEY="test-" + "a" * 48)
         self.assertFalse(config["DEBUG"])
 
+    def test_vercel_never_defaults_to_local_storage_or_sqlite(self):
+        for values in ({"VERCEL": "1"}, {"VERCEL_ENV": "production", "APP_ENV": "development"}):
+            with self.subTest(values=values):
+                config = self.load_config(SECRET_KEY="a" * 48, **values)
+                self.assertEqual(config["APP_ENV"], "production")
+                self.assertEqual(config["DATABASE_URL"], "")
+                with self.assertRaisesRegex(RuntimeError, "DATABASE_URL"):
+                    config["validate_startup"]()
+
     def test_upload_directory_honors_environment(self):
         requested = str(ROOT / "audit-custom-upload-directory")
         config = self.load_config(UPLOAD_DIR=requested)
@@ -60,6 +69,38 @@ class ConfigurationAuditTests(unittest.TestCase):
 
 
 class PersistenceAuditTests(unittest.TestCase):
+    def test_production_defers_connection_and_ddl_and_preserves_tls_verification(self):
+        from backend import database
+
+        for suffix, expected in [("", "require"), ("?sslmode=verify-full", "verify-full")]:
+            url = "postgresql://example.invalid/postgres" + suffix
+            with patch.multiple(database, APP_ENV="production", DATABASE_URL=url), \
+                    patch.object(database, "validate_startup"), \
+                    patch.object(database, "create_engine") as create, \
+                    patch.object(database.Base.metadata, "create_all") as ddl:
+                engine = database.build_engine()
+                database.init_db()
+                engine.connect.assert_not_called()
+                ddl.assert_not_called()
+                options = create.call_args.kwargs["connect_args"]
+                self.assertEqual(options.get("sslmode", create.call_args.args[0].query.get("sslmode")), expected)
+
+    def test_health_reports_driver_category_without_leaking_connection_details(self):
+        import main
+        from fastapi.testclient import TestClient
+        from sqlalchemy.exc import OperationalError
+
+        cause = Exception("password authentication failed for user private-name with private-password")
+        cause.pgcode = "28P01"
+        error = OperationalError("private-query", {}, cause)
+        with patch.object(main.engine, "connect", side_effect=error), \
+                self.assertLogs(main.logger, level="ERROR") as logs:
+            response = TestClient(main.app).get("/api/health")
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("password authentication failed", logs.output[0])
+        self.assertIn("28P01", logs.output[0])
+        self.assertNotIn("private-", response.text + str(logs.output))
+
     def test_database_connection_failure_does_not_silently_change_database(self):
         from backend import config
 

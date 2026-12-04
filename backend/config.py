@@ -5,13 +5,16 @@ from pathlib import Path
 from dotenv import load_dotenv
 BACKEND_DIR = Path(__file__).resolve().parent
 BASE_DIR = BACKEND_DIR.parent
-load_dotenv(BACKEND_DIR / '.env')
-load_dotenv(BASE_DIR / '.env')
-APP_ENV = os.getenv('APP_ENV', 'development').strip().lower()
+IS_VERCEL = os.getenv('VERCEL') == '1' or os.getenv('VERCEL_ENV') in ('production', 'preview')
+if not IS_VERCEL:
+    load_dotenv(BACKEND_DIR / '.env')
+    load_dotenv(BASE_DIR / '.env')
+APP_ENV = os.getenv('APP_ENV', 'production' if IS_VERCEL else 'development').strip().lower()
+if IS_VERCEL and APP_ENV == 'development':
+    APP_ENV = 'production'
 if APP_ENV not in ('development', 'staging', 'production'):
     raise ValueError('Invalid APP_ENV')
 DEBUG = os.getenv('DEBUG', 'false').lower() == 'true'
-IS_VERCEL = os.getenv('VERCEL') == '1'
 SECRET_KEY = os.getenv('SECRET_KEY', '')
 if APP_ENV != 'development' and (len(SECRET_KEY.encode()) < 32 or SECRET_KEY == 'change-this-in-production'):
     raise ValueError('SECRET_KEY requires at least 32 nondefault bytes')
@@ -19,7 +22,7 @@ if not SECRET_KEY:
     SECRET_KEY = secrets.token_urlsafe(48)
 ALGORITHM = 'HS256'
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7
-GOOGLE_CLIENT_ID = os.getenv('GOOGLE_CLIENT_ID', '')
+GOOGLE_CLIENT_ID = os.getenv('GOOGLE_CLIENT_ID', '').strip()
 GEMINI_API_KEY = os.getenv('GEMINI_API_KEY', '')
 GEMINI_MODEL = os.getenv('GEMINI_MODEL', 'gemini-flash-latest')
 AI_PROVIDER = os.getenv('AI_PROVIDER', 'gemini')
