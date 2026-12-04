@@ -139,9 +139,9 @@ export default function GoogleAuthButton({ onSuccess, onError, linkAccount = fal
         }`}
       />
       {((!ready && !error) || loading) && (
-        <p className="text-xs text-[#666973] flex items-center justify-center gap-2 py-1">
+        <p className="text-xs text-[#6B7280] flex items-center justify-center gap-2 py-1">
           <Loader2 className="w-3.5 h-3.5 animate-spin text-[#4338CA]" aria-hidden="true" />
-          <span>{loading ? (linkAccount ? 'Connecting…' : 'Completing Google sign-in…') : 'Loading Google sign-in…'}</span>
+          <span>{loading ? (linkAccount ? 'Connecting…' : 'Signing in…') : 'Loading Google sign-in…'}</span>
         </p>
       )}
       {error && (

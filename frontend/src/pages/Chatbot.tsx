@@ -6,8 +6,6 @@ import {
   ChevronRight,
   PanelLeftClose,
   PanelLeftOpen,
-  User,
-  MessageSquare,
   X,
   RotateCcw
 } from 'lucide-react'
@@ -29,10 +27,10 @@ interface ConversationItem {
 }
 
 const GUIDED_STARTERS = [
-  'How can I tighten my résumé work experience bullets?',
+  'How can I strengthen my résumé work experience bullets?',
   'Which skills should I prioritize for an AI Engineer role?',
-  'Help me rewrite a backend project bullet with measurable impact.',
-  'What system design topics should I prepare for senior interviews?'
+  'Help me quantify impact on a backend project bullet.',
+  'What system design topics come up in senior interviews?'
 ]
 
 export default function Chatbot() {
@@ -168,7 +166,7 @@ export default function Chatbot() {
     return parts.map((part, i) => {
       if (part.startsWith('**') && part.endsWith('**')) {
         return (
-          <strong key={i} className="font-semibold text-[#14151A]">
+          <strong key={i} className="font-semibold text-[#111318]">
             {part.slice(2, -2)}
           </strong>
         )
@@ -180,7 +178,7 @@ export default function Chatbot() {
   const formatMessageContent = (content: string) => {
     const lines = content.split('\n')
     return (
-      <div className="space-y-2 text-sm leading-relaxed text-[#14151A]">
+      <div className="space-y-2 text-sm leading-relaxed text-[#111318]">
         {lines.map((line, idx) => {
           const trimmed = line.trim()
           if (!trimmed) return <div key={idx} className="h-1" />
@@ -213,77 +211,72 @@ export default function Chatbot() {
   }
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 h-[calc(100dvh-76px)] min-h-[540px] flex flex-col">
+    <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 h-[calc(100dvh-56px)] lg:h-dvh min-h-[520px] flex flex-col">
       {/* Header */}
-      <div className="flex items-center justify-between gap-3 pb-4 border-b border-[#E6E3DC] shrink-0">
-        <div className="flex items-center gap-3 min-w-0">
+      <div className="flex items-center justify-between gap-3 pb-3.5 border-b border-[#E4E4E7] shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
             onClick={() => setDrawerOpen((prev) => !prev)}
-            className="md:hidden p-2 rounded-lg bg-white border border-[#D6D2C9] text-[#14151A] hover:bg-[#F4F2EE] shrink-0"
-            aria-label={drawerOpen ? 'Close prompts and history sidebar' : 'Open prompts and history sidebar'}
+            className="md:hidden p-2 rounded-lg bg-white border border-[#D4D4D8] text-[#111318] hover:bg-[#F4F4F5] shrink-0"
+            aria-label={drawerOpen ? 'Close history sidebar' : 'Open history sidebar'}
             aria-expanded={drawerOpen}
           >
             {drawerOpen ? <PanelLeftClose className="w-4 h-4" /> : <PanelLeftOpen className="w-4 h-4" />}
           </button>
 
-          <div className="min-w-0">
-            <h1 className="text-lg sm:text-xl font-semibold text-[#14151A] truncate">Career Advisor</h1>
-            <p className="text-xs text-[#666973] truncate">
-              Grounded in your saved profile, target role, and latest résumé score
-            </p>
-          </div>
+          <h1 className="text-xl sm:text-2xl font-semibold text-[#111318] truncate">Career advisor</h1>
         </div>
 
         <button type="button" onClick={createNewConversation} className={`${BUTTON_SECONDARY} shrink-0`}>
           <Plus className="w-4 h-4 text-[#4338CA]" aria-hidden="true" />
-          <span>New Thread</span>
+          <span>New thread</span>
         </button>
       </div>
 
       {/* Main Layout */}
-      <div className="relative flex-1 flex gap-5 overflow-hidden pt-4 min-h-0">
+      <div className="relative flex-1 flex gap-4 overflow-hidden pt-4 min-h-0">
         {drawerOpen && (
           <div
-            className="fixed inset-0 z-30 bg-[#14151A]/35 md:hidden"
+            className="fixed inset-0 z-30 bg-[#111318]/30 md:hidden"
             onClick={() => setDrawerOpen(false)}
             aria-hidden="true"
           />
         )}
 
-        {/* Sidebar */}
+        {/* History & Prompts Sidebar */}
         <aside
-          aria-label="Suggested prompts and conversation history"
+          aria-label="Prompts and threads"
           className={`
             fixed md:static inset-y-0 left-0 z-40 md:z-auto
-            w-72 lg:w-80 shrink-0 bg-white border border-[#E6E3DC] md:rounded-xl p-4 overflow-y-auto space-y-5
+            w-68 lg:w-72 shrink-0 bg-white border border-[#E4E4E7] md:rounded-lg p-3.5 overflow-y-auto space-y-5
             transition-transform duration-200 ease-out
             ${drawerOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'}
             md:flex flex-col
           `}
         >
-          <div className="flex md:hidden items-center justify-between pb-3 border-b border-[#E6E3DC]">
-            <span className="text-xs font-semibold text-[#14151A]">Prompts & History</span>
+          <div className="flex md:hidden items-center justify-between pb-2.5 border-b border-[#E4E4E7]">
+            <span className="text-xs font-semibold text-[#111318]">Threads</span>
             <button
               type="button"
               onClick={() => setDrawerOpen(false)}
               aria-label="Close sidebar"
-              className="p-1.5 rounded-lg text-[#666973] hover:text-[#14151A] hover:bg-[#F4F2EE]"
+              className="p-1.5 rounded-md text-[#6B7280] hover:text-[#111318] hover:bg-[#F4F4F5]"
             >
               <X className="w-4 h-4" aria-hidden="true" />
             </button>
           </div>
 
-          <div className="space-y-2.5">
-            <div className="text-xs font-semibold text-[#666973]">Suggested starters</div>
-            <div className="space-y-1.5">
+          <div className="space-y-2">
+            <div className="text-xs font-medium text-[#6B7280]">Prompts</div>
+            <div className="space-y-1">
               {GUIDED_STARTERS.map((prompt) => (
                 <button
                   key={prompt}
                   type="button"
                   disabled={sending}
                   onClick={() => void handleSendMessage(prompt)}
-                  className="w-full text-left p-2.5 rounded-lg bg-[#FAF9F6] hover:bg-[#EEF2FF] border border-[#E6E3DC] hover:border-[#C7D2FE] text-xs text-[#14151A] transition-colors flex items-start gap-2 disabled:opacity-50"
+                  className="w-full text-left px-2.5 py-2 rounded-md bg-[#FAFAFA] hover:bg-[#EEF2FF] border border-[#E4E4E7] hover:border-[#C7D2FE] text-xs text-[#111318] transition-colors flex items-start gap-1.5 disabled:opacity-50"
                 >
                   <ChevronRight className="w-3.5 h-3.5 text-[#4338CA] mt-0.5 shrink-0" aria-hidden="true" />
                   <span className="leading-snug">{prompt}</span>
@@ -292,12 +285,12 @@ export default function Chatbot() {
             </div>
           </div>
 
-          <div className="space-y-2 pt-3 border-t border-[#E6E3DC] min-h-0 flex-1 flex flex-col">
-            <div className="text-xs font-semibold text-[#666973]">Saved threads ({conversations.length})</div>
+          <div className="space-y-2 pt-3 border-t border-[#E4E4E7] min-h-0 flex-1 flex flex-col">
+            <div className="text-xs font-medium text-[#6B7280]">History ({conversations.length})</div>
             {conversations.length === 0 ? (
-              <p className="text-xs text-[#666973]">No saved threads yet. Send a message to begin.</p>
+              <p className="text-xs text-[#6B7280]">No threads yet.</p>
             ) : (
-              <div className="space-y-1 overflow-y-auto pr-1">
+              <div className="space-y-0.5 overflow-y-auto pr-1">
                 {conversations.map((c) => {
                   const selected = activeConversationId === c.id
                   return (
@@ -309,13 +302,13 @@ export default function Chatbot() {
                         void loadMessages(c.id)
                         setDrawerOpen(false)
                       }}
-                      className={`w-full text-left px-3 py-2 rounded-lg text-xs truncate transition-colors border ${
+                      className={`w-full text-left px-2.5 py-1.5 rounded-md text-xs truncate transition-colors ${
                         selected
-                          ? 'bg-[#EEF2FF] text-[#3730A3] border-[#C7D2FE] font-semibold'
-                          : 'bg-transparent text-[#4B4E57] border-transparent hover:text-[#14151A] hover:bg-[#F4F2EE]'
+                          ? 'bg-[#EEF2FF] text-[#3730A3] font-medium'
+                          : 'text-[#4B5563] hover:text-[#111318] hover:bg-[#F4F4F5]'
                       }`}
                     >
-                      {c.title || `Conversation #${c.id}`}
+                      {c.title || `Thread #${c.id}`}
                     </button>
                   )
                 })}
@@ -328,28 +321,20 @@ export default function Chatbot() {
         <Card className="flex-1 min-w-0 flex flex-col overflow-hidden">
           <div ref={messagesContainerRef} className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4" role="log" aria-live="polite">
             {loading && messages.length === 0 ? (
-              <div className="h-full flex flex-col items-center justify-center gap-2 text-[#666973] text-sm py-12">
-                <Loader2 className="w-5 h-5 text-[#4338CA] animate-spin" aria-hidden="true" />
-                <span>Loading conversation…</span>
+              <div className="h-full flex items-center justify-center gap-2 text-[#6B7280] text-sm py-12">
+                <Loader2 className="w-4 h-4 text-[#4338CA] animate-spin" aria-hidden="true" />
+                <span>Loading…</span>
               </div>
             ) : messages.length === 0 ? (
-              <div className="h-full flex flex-col items-center justify-center text-center px-3 py-8 max-w-lg mx-auto space-y-5">
-                <div className="w-11 h-11 rounded-xl bg-[#EEF2FF] border border-[#C7D2FE] flex items-center justify-center text-[#4338CA]">
-                  <MessageSquare className="w-5 h-5" aria-hidden="true" />
-                </div>
-                <div className="space-y-1.5">
-                  <h2 className="text-base font-semibold text-[#14151A]">Start a career coaching thread</h2>
-                  <p className="text-xs text-[#4B4E57] leading-relaxed">
-                    Ask about résumé rewrites, prioritizing missing skills, or interview preparation. Choose a prompt or write your own below.
-                  </p>
-                </div>
-                <div className="w-full grid grid-cols-1 sm:grid-cols-2 gap-2 text-left">
+              <div className="h-full flex flex-col items-center justify-center text-center px-3 py-8 max-w-md mx-auto space-y-4">
+                <h2 className="text-base font-semibold text-[#111318]">Ask anything about your career</h2>
+                <div className="w-full space-y-2 text-left">
                   {GUIDED_STARTERS.slice(0, 2).map((prompt) => (
                     <button
                       key={prompt}
                       type="button"
                       onClick={() => void handleSendMessage(prompt)}
-                      className="p-3 rounded-lg bg-[#FAF9F6] hover:bg-[#EEF2FF] border border-[#E6E3DC] hover:border-[#C7D2FE] text-xs text-[#14151A] transition-colors"
+                      className="w-full px-3.5 py-2.5 rounded-lg bg-[#FAFAFA] hover:bg-[#EEF2FF] border border-[#E4E4E7] hover:border-[#C7D2FE] text-xs text-[#111318] transition-colors text-left"
                     >
                       {prompt}
                     </button>
@@ -362,30 +347,17 @@ export default function Chatbot() {
                 return (
                   <div
                     key={msg.id ?? index}
-                    className={`flex gap-3 max-w-3xl ${
-                      isAssistant ? 'mr-auto' : 'ml-auto flex-row-reverse'
-                    }`}
+                    className={`max-w-3xl ${isAssistant ? 'mr-auto' : 'ml-auto'}`}
                   >
                     <div
-                      aria-hidden="true"
-                      className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 border ${
+                      className={`px-4 py-3 rounded-lg border min-w-0 ${
                         isAssistant
-                          ? 'bg-[#FAF9F6] border-[#E6E3DC] text-[#4338CA]'
-                          : 'bg-[#4338CA] border-[#4338CA] text-white'
-                      }`}
-                    >
-                      {isAssistant ? <MessageSquare className="w-3.5 h-3.5" /> : <User className="w-3.5 h-3.5" />}
-                    </div>
-
-                    <div
-                      className={`p-3.5 sm:p-4 rounded-xl border min-w-0 ${
-                        isAssistant
-                          ? 'bg-[#FAF9F6] border-[#E6E3DC]'
+                          ? 'bg-[#FAFAFA] border-[#E4E4E7]'
                           : 'bg-[#EEF2FF] border-[#C7D2FE]'
                       }`}
                     >
-                      <div className="text-[11px] font-medium text-[#666973] mb-1">
-                        {isAssistant ? 'CareerAI Advisor' : 'You'}
+                      <div className="text-xs font-medium text-[#6B7280] mb-1">
+                        {isAssistant ? 'Advisor' : 'You'}
                       </div>
                       {formatMessageContent(msg.content)}
                     </div>
@@ -395,20 +367,17 @@ export default function Chatbot() {
             )}
 
             {sending && (
-              <div className="flex gap-3 max-w-xl mr-auto" aria-live="polite">
-                <div className="w-7 h-7 rounded-lg bg-[#FAF9F6] border border-[#E6E3DC] text-[#4338CA] flex items-center justify-center shrink-0">
-                  <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
-                </div>
-                <div className="p-3.5 rounded-xl bg-[#FAF9F6] border border-[#E6E3DC] flex items-center gap-2 text-xs text-[#4B4E57]">
+              <div className="max-w-xs mr-auto" aria-live="polite">
+                <div className="px-3.5 py-2.5 rounded-lg bg-[#FAFAFA] border border-[#E4E4E7] flex items-center gap-2 text-xs text-[#4B5563]">
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-[#4338CA]" aria-hidden="true" />
-                  <span>Preparing response…</span>
+                  <span>Thinking…</span>
                 </div>
               </div>
             )}
           </div>
 
           {/* Composer */}
-          <div className="p-3 sm:p-4 bg-[#FAF9F6] border-t border-[#E6E3DC] shrink-0 space-y-2.5">
+          <div className="p-3 sm:p-4 bg-[#FAFAFA] border-t border-[#E4E4E7] shrink-0 space-y-2.5">
             {error && (
               <AlertBanner
                 tone="error"
@@ -436,9 +405,9 @@ export default function Chatbot() {
                 value={inputMessage}
                 onChange={(e) => setInputMessage(e.target.value)}
                 onKeyDown={handleKeyDown}
-                placeholder="Ask about résumé bullet edits, skill priorities, or interview prep…"
-                aria-label="Message CareerAI advisor"
-                className="flex-1 min-w-0 px-3.5 py-2.5 rounded-lg bg-white border border-[#D6D2C9] text-sm text-[#14151A] placeholder:text-[#666973] focus:outline-none focus:border-[#4338CA] transition-colors resize-none min-h-[52px] max-h-36 leading-relaxed"
+                placeholder="Ask a question…"
+                aria-label="Message career advisor"
+                className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-white border border-[#D4D4D8] text-sm text-[#111318] placeholder:text-[#6B7280] focus:outline-none focus:border-[#4338CA] focus:ring-1 focus:ring-[#4338CA] transition-colors resize-none min-h-[48px] max-h-36 leading-relaxed"
               />
 
               <button
@@ -446,13 +415,10 @@ export default function Chatbot() {
                 onClick={() => void handleSendMessage()}
                 disabled={!inputMessage.trim() || sending}
                 aria-label="Send message"
-                className={`${BUTTON_PRIMARY} min-h-[48px] min-w-[48px] px-3.5`}
+                className={`${BUTTON_PRIMARY} min-h-[48px] min-w-[48px] px-3`}
               >
                 <Send className="w-4 h-4" aria-hidden="true" />
               </button>
-            </div>
-            <div className="text-[11px] text-[#666973] hidden sm:block">
-              Press Enter to send, Shift + Enter for a new line.
             </div>
           </div>
         </Card>

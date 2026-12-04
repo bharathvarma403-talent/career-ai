@@ -2,27 +2,27 @@
 
 @layer base {
   :root {
-    --bg-canvas: #FAF9F6;
+    --bg-canvas: #FAFAFA;
     --bg-surface: #FFFFFF;
-    --bg-subtle: #F4F2EE;
-    --bg-muted: #ECE9E2;
-    --border-subtle: #E6E3DC;
-    --border-default: #D6D2C9;
-    --border-strong: #B9B4A9;
-    --text-primary: #14151A;
-    --text-secondary: #4B4E57;
-    --text-muted: #666973;
+    --bg-subtle: #F4F4F5;
+    --bg-muted: #EBECEF;
+    --border-subtle: #E4E4E7;
+    --border-default: #D4D4D8;
+    --border-strong: #A1A1AA;
+    --text-primary: #111318;
+    --text-secondary: #4B5563;
+    --text-muted: #6B7280;
     --accent: #4338CA;
     --accent-hover: #3730A3;
     --accent-soft: #EEF2FF;
     --accent-border: #C7D2FE;
-    --status-success-fg: #166534;
+    --status-success-fg: #15803D;
     --status-success-bg: #F0FDF4;
     --status-success-border: #BBF7D0;
-    --status-warning-fg: #92400E;
-    --status-warning-bg: #FFFBEB;
-    --status-warning-border: #FDE68A;
-    --status-danger-fg: #991B1B;
+    --status-warning-fg: #A16207;
+    --status-warning-bg: #FEFCE8;
+    --status-warning-border: #FEF08A;
+    --status-danger-fg: #B91C1C;
     --status-danger-bg: #FEF2F2;
     --status-danger-border: #FECACA;
   }
@@ -33,16 +33,17 @@
   }
 
   body {
-    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     background-color: var(--bg-canvas);
     color: var(--text-primary);
     overflow-x: hidden;
-    letter-spacing: -0.01em;
+    font-size: 14px;
     line-height: 1.5;
+    letter-spacing: -0.006em;
   }
 
   h1, h2, h3, h4 {
-    letter-spacing: -0.025em;
+    letter-spacing: -0.02em;
     font-weight: 600;
     color: var(--text-primary);
   }
@@ -52,6 +53,7 @@
   input:focus-visible,
   select:focus-visible,
   textarea:focus-visible,
+  summary:focus-visible,
   [role="button"]:focus-visible,
   [role="tab"]:focus-visible {
     outline: 2px solid var(--accent);
@@ -75,7 +77,7 @@
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: var(--bg-subtle);
+  background: transparent;
 }
 ::-webkit-scrollbar-thumb {
   background: var(--border-default);
@@ -88,24 +90,24 @@
 .workspace-card {
   background-color: var(--bg-surface);
   border: 1px solid var(--border-subtle);
-  border-radius: 12px;
+  border-radius: 10px;
 }
 
 .workspace-subtle {
   background-color: var(--bg-subtle);
   border: 1px solid var(--border-subtle);
-  border-radius: 10px;
+  border-radius: 8px;
 }
 
 .diff-del {
   background-color: #FEF2F2;
-  border-left: 3px solid #DC2626;
+  border-left: 2px solid #DC2626;
   color: #7F1D1D;
 }
 
 .diff-add {
   background-color: #F0FDF4;
-  border-left: 3px solid #16A34A;
+  border-left: 2px solid #16A34A;
   color: #14532D;
 }
 

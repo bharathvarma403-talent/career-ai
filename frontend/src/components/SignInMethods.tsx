@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { KeyRound, CheckCircle2, Loader2 } from 'lucide-react'
+import { KeyRound, CheckCircle2, Loader2, ChevronDown } from 'lucide-react'
 import { apiRequest, errorMessage } from '../lib/api'
 import GoogleAuthButton from './GoogleAuthButton'
 import {
@@ -60,7 +60,7 @@ export default function SignInMethods() {
 
   return (
     <details
-      className="workspace-card p-5 sm:p-6 text-sm text-[#4B4E57]"
+      className="workspace-card overflow-hidden text-sm text-[#4B5563]"
       onToggle={event => {
         setOpen(event.currentTarget.open)
         if (!event.currentTarget.open) {
@@ -71,12 +71,15 @@ export default function SignInMethods() {
         }
       }}
     >
-      <summary className="cursor-pointer font-semibold text-[#14151A] flex items-center gap-2 list-none">
-        <KeyRound className="w-4 h-4 text-[#4338CA]" aria-hidden="true" />
-        <span>Sign-in methods</span>
+      <summary className="px-5 py-3.5 cursor-pointer font-semibold text-[#111318] flex items-center justify-between gap-2 list-none hover:bg-[#F4F4F5]/60 transition-colors">
+        <span className="inline-flex items-center gap-2">
+          <KeyRound className="w-4 h-4 text-[#4338CA]" aria-hidden="true" />
+          <span>Sign-in methods</span>
+        </span>
+        <ChevronDown className="w-4 h-4 text-[#6B7280]" aria-hidden="true" />
       </summary>
       {open && (
-        <div className="mt-4 pt-4 border-t border-[#E6E3DC] space-y-4">
+        <div className="p-5 pt-4 border-t border-[#E4E4E7] space-y-4">
           {notice && <AlertBanner tone="success">{notice}</AlertBanner>}
           {error && <AlertBanner tone="error">{error}</AlertBanner>}
 
@@ -86,23 +89,23 @@ export default function SignInMethods() {
                 Retry
               </button>
             ) : (
-              <p role="status" className="text-xs text-[#666973] flex items-center gap-2">
+              <p role="status" className="text-xs text-[#6B7280] flex items-center gap-2">
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-[#4338CA]" aria-hidden="true" />
-                <span>Loading sign-in methods…</span>
+                <span>Loading…</span>
               </p>
             )
           )}
 
           {methods?.google_linked && (
-            <p className="inline-flex items-center gap-2 text-sm text-[#065F46] bg-[#ECFDF5] border border-[#A7F3D0] rounded-lg px-3 py-2">
-              <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>Google is connected.</span>
+            <p className="inline-flex items-center gap-2 text-xs font-medium text-[#15803D] bg-[#F0FDF4] border border-[#BBF7D0] rounded-md px-3 py-1.5">
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>Google connected</span>
             </p>
           )}
 
           {methods && !methods.google_linked && (
             <div className="max-w-sm space-y-2.5">
-              <p className="text-sm text-[#4B4E57]">Connect the Google account that uses your CareerAI email.</p>
+              <p className="text-xs text-[#4B5563]">Connect Google for your CareerAI email.</p>
               <GoogleAuthButton linkAccount label="Connect Google" onSuccess={reloadMethods} />
             </div>
           )}
@@ -110,8 +113,8 @@ export default function SignInMethods() {
           {methods?.password_setup_available && (
             editingPassword ? (
               <form className="max-w-sm space-y-3" onSubmit={setPassword}>
-                <label className="block text-xs font-semibold text-[#14151A]" htmlFor="new-sign-in-password">
-                  New CareerAI password
+                <label className="block text-xs font-medium text-[#111318]" htmlFor="new-sign-in-password">
+                  New password
                 </label>
                 <input
                   id="new-sign-in-password"
@@ -123,7 +126,7 @@ export default function SignInMethods() {
                   maxLength={128}
                   className={INPUT_FIELD}
                 />
-                <div className="flex flex-wrap items-center gap-3">
+                <div className="flex flex-wrap items-center gap-2.5">
                   <button type="submit" disabled={saving} className={BUTTON_PRIMARY}>
                     {saving ? 'Saving…' : 'Save password'}
                   </button>
@@ -144,7 +147,7 @@ export default function SignInMethods() {
                   className={BUTTON_SECONDARY}
                   onClick={() => { setEditingPassword(true); setNotice('') }}
                 >
-                  Enable email and password sign-in
+                  Enable password sign-in
                 </button>
               </div>
             )

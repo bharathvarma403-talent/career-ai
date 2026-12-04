@@ -1,15 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import {
-  User,
-  Briefcase,
-  Layers,
-  Save,
-  Plus,
-  X,
-  Loader2,
-  Compass
-} from 'lucide-react'
+import { Save, Plus, X, Loader2 } from 'lucide-react'
 import { apiRequest, errorMessage } from '../lib/api'
 import SignInMethods from '../components/SignInMethods'
 import { profileForm, profilePayload } from '../lib/profile'
@@ -97,6 +88,7 @@ export default function UserProfile() {
         technical_skills: [...prev.technical_skills, skill]
       }))
       setHasUnsavedChanges(true)
+      setStatusMessage(null)
     }
     if (!skillToAdd) setNewSkill('')
   }
@@ -107,6 +99,7 @@ export default function UserProfile() {
       technical_skills: prev.technical_skills.filter((s) => s !== skillToRemove)
     }))
     setHasUnsavedChanges(true)
+    setStatusMessage(null)
   }
 
   const handleAddSoftSkill = () => {
@@ -119,6 +112,7 @@ export default function UserProfile() {
         soft_skills: [...prev.soft_skills, skill]
       }))
       setHasUnsavedChanges(true)
+      setStatusMessage(null)
     }
     setNewSoftSkill('')
   }
@@ -129,6 +123,7 @@ export default function UserProfile() {
       soft_skills: prev.soft_skills.filter((s) => s !== skillToRemove)
     }))
     setHasUnsavedChanges(true)
+    setStatusMessage(null)
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -138,19 +133,23 @@ export default function UserProfile() {
     setStatusMessage(null)
 
     try {
-      if (!token) throw new Error('Please sign in before saving.')
-      const saved = await apiRequest<ProfileResponse>('/api/profile', {
+      const updated = await apiRequest<ProfileResponse>('/api/profile', {
         method: 'PUT',
         body: JSON.stringify(profilePayload(profile))
       })
-      const confirmed = profileForm(saved)
-      setProfile(confirmed)
-      localStorage.setItem(`career_ai_profile:${localStorage.getItem('user_id')}`, JSON.stringify(confirmed))
+      const mapped = profileForm(updated)
+      setProfile(mapped)
+      const userId = localStorage.getItem('user_id')
+      if (userId) {
+        localStorage.setItem(`career_ai_profile:${userId}`, JSON.stringify(mapped))
+      }
+      if (profile.full_name.trim()) {
+        localStorage.setItem('user_name', profile.full_name.trim())
+      } else {
+        localStorage.removeItem('user_name')
+      }
       setHasUnsavedChanges(false)
-      setStatusMessage({
-        type: 'success',
-        text: 'Profile saved. Career match scores will use your updated skills.'
-      })
+      setStatusMessage({ type: 'success', text: 'Profile saved.' })
     } catch (failure) {
       setStatusMessage({ type: 'error', text: errorMessage(failure) })
     } finally {
@@ -160,44 +159,26 @@ export default function UserProfile() {
 
   if (loading) {
     return (
-      <div className="min-h-[60vh] flex flex-col items-center justify-center gap-3 px-4">
-        <Loader2 className="w-5 h-5 text-[#4338CA] animate-spin" aria-hidden="true" />
-        <span className="text-sm text-[#4B4E57]">Loading your profile…</span>
+      <div className="min-h-[60vh] flex items-center justify-center gap-2.5 px-4 text-sm text-[#6B7280]">
+        <Loader2 className="w-4 h-4 text-[#4338CA] animate-spin" aria-hidden="true" />
+        <span>Loading…</span>
       </div>
     )
   }
 
+  const suggestedSkills = COMMON_SKILLS.filter(
+    (s) => !profile.technical_skills.some((existing) => existing.toLowerCase() === s.toLowerCase())
+  )
+
   return (
-    <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+    <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
       <PageHeader
-        eyebrow="Candidate Dossier"
-        title={
-          <span className="inline-flex flex-wrap items-center gap-2.5">
-            <span>Profile & Skills</span>
-            {hasUnsavedChanges && <Badge tone="warning">Unsaved changes</Badge>}
-          </span>
-        }
-        subtitle="Your target role and verified skills drive role match percentages and advisor context."
+        title="Profile"
+        meta={hasUnsavedChanges ? <Badge tone="warning">Unsaved changes</Badge> : undefined}
         actions={
-          <>
-            <Link to="/career" className={BUTTON_SECONDARY}>
-              <Compass className="w-4 h-4 text-[#4338CA]" aria-hidden="true" />
-              <span>Check Role Fit</span>
-            </Link>
-            <button type="submit" form="profile-form" disabled={saving} className={BUTTON_PRIMARY}>
-              {saving ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                  <span>Saving…</span>
-                </>
-              ) : (
-                <>
-                  <Save className="w-4 h-4" aria-hidden="true" />
-                  <span>Save Changes</span>
-                </>
-              )}
-            </button>
-          </>
+          <Link to="/career" className={BUTTON_SECONDARY}>
+            Role match
+          </Link>
         }
       />
 
@@ -207,7 +188,7 @@ export default function UserProfile() {
           action={
             statusMessage.type === 'success' ? (
               <Link to="/career" className={BUTTON_SECONDARY}>
-                View Role Match →
+                View role match →
               </Link>
             ) : undefined
           }
@@ -217,17 +198,16 @@ export default function UserProfile() {
       )}
 
       <form id="profile-form" onSubmit={handleSubmit} className="space-y-6">
-        {/* General Info */}
-        <Card className="p-5 sm:p-6 space-y-5">
-          <div className="flex items-center gap-2 pb-3 border-b border-[#E6E3DC]">
-            <User className="w-4 h-4 text-[#4338CA]" aria-hidden="true" />
-            <h2 className="text-sm font-semibold text-[#14151A]">Personal & Target Role</h2>
-          </div>
+        {/* Personal & Role Info */}
+        <Card className="p-5 sm:p-6 space-y-4">
+          <h2 className="text-[15px] font-semibold text-[#111318] pb-3 border-b border-[#E4E4E7]">
+            Personal details
+          </h2>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <label htmlFor="profile-full-name" className="block text-xs font-medium text-[#14151A]">
-                Full Name
+              <label htmlFor="profile-full-name" className="block text-xs font-medium text-[#111318]">
+                Full name
               </label>
               <input
                 id="profile-full-name"
@@ -240,22 +220,22 @@ export default function UserProfile() {
             </div>
 
             <div className="space-y-1.5">
-              <label htmlFor="profile-target-role" className="block text-xs font-medium text-[#14151A]">
-                Target Role
+              <label htmlFor="profile-target-role" className="block text-xs font-medium text-[#111318]">
+                Target role
               </label>
               <input
                 id="profile-target-role"
                 type="text"
                 value={profile.target_role}
                 onChange={(e) => handleChange('target_role', e.target.value)}
-                placeholder="e.g. Senior Full-Stack Engineer"
+                placeholder="Senior Full-Stack Engineer"
                 className={INPUT_FIELD}
               />
             </div>
 
             <div className="space-y-1.5">
-              <label htmlFor="profile-experience-level" className="block text-xs font-medium text-[#14151A]">
-                Experience Level
+              <label htmlFor="profile-experience-level" className="block text-xs font-medium text-[#111318]">
+                Experience level
               </label>
               <select
                 id="profile-experience-level"
@@ -271,8 +251,8 @@ export default function UserProfile() {
             </div>
 
             <div className="space-y-1.5">
-              <label htmlFor="profile-education-degree" className="block text-xs font-medium text-[#14151A]">
-                Education Level
+              <label htmlFor="profile-education-degree" className="block text-xs font-medium text-[#111318]">
+                Education
               </label>
               <select
                 id="profile-education-degree"
@@ -288,32 +268,26 @@ export default function UserProfile() {
             </div>
 
             <div className="space-y-1.5 sm:col-span-2">
-              <label htmlFor="profile-education-field" className="block text-xs font-medium text-[#14151A]">
-                Field of Study / Specialization
+              <label htmlFor="profile-education-field" className="block text-xs font-medium text-[#111318]">
+                Field of study
               </label>
               <input
                 id="profile-education-field"
                 type="text"
                 value={profile.education_field}
                 onChange={(e) => handleChange('education_field', e.target.value)}
-                placeholder="e.g. Computer Science, Data Systems"
+                placeholder="Computer Science"
                 className={INPUT_FIELD}
               />
             </div>
           </div>
         </Card>
 
-        {/* Technical Skills */}
+        {/* Skills */}
         <Card className="p-5 sm:p-6 space-y-5">
-          <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#E6E3DC]">
-            <div className="flex items-center gap-2">
-              <Layers className="w-4 h-4 text-[#4338CA]" aria-hidden="true" />
-              <h2 className="text-sm font-semibold text-[#14151A]">
-                Technical Skills ({profile.technical_skills.length})
-              </h2>
-            </div>
-            <span className="text-xs text-[#666973]">Matched against target roles</span>
-          </div>
+          <h2 className="text-[15px] font-semibold text-[#111318] pb-3 border-b border-[#E4E4E7]">
+            Skills ({profile.technical_skills.length})
+          </h2>
 
           <div className="flex gap-2">
             <input
@@ -328,7 +302,7 @@ export default function UserProfile() {
                   handleAddSkill()
                 }
               }}
-              placeholder="Type a skill (e.g. Docker, PyTorch) and press Add…"
+              placeholder="Add technical skill…"
               className={`${INPUT_FIELD} flex-1`}
             />
             <button type="button" onClick={() => handleAddSkill()} className={BUTTON_SECONDARY}>
@@ -337,56 +311,51 @@ export default function UserProfile() {
             </button>
           </div>
 
-          {profile.technical_skills.length === 0 ? (
-            <div className="p-4 rounded-lg bg-[#FAF9F6] border border-[#E6E3DC] text-xs text-[#4B4E57]">
-              No technical skills added yet. Enter your verified skills above or select from common skills below.
-            </div>
-          ) : (
-            <div className="flex flex-wrap gap-2" role="list" aria-label="Technical skills list">
+          {profile.technical_skills.length > 0 && (
+            <div className="flex flex-wrap gap-1.5" role="list" aria-label="Technical skills">
               {profile.technical_skills.map((skill) => (
                 <span
                   key={skill}
                   role="listitem"
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#EEF2FF] text-[#312E81] border border-[#C7D2FE] text-xs font-medium"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#EEF2FF] text-[#312E81] border border-[#C7D2FE] text-xs font-medium"
                 >
                   <span>{skill}</span>
                   <button
                     type="button"
                     onClick={() => handleRemoveSkill(skill)}
-                    className="text-[#4338CA] hover:text-[#991B1B] rounded-full p-0.5 transition-colors"
+                    className="text-[#4338CA] hover:text-[#B91C1C] rounded-sm p-0.5 transition-colors"
                     aria-label={`Remove ${skill}`}
                   >
-                    <X className="w-3.5 h-3.5" aria-hidden="true" />
+                    <X className="w-3 h-3" aria-hidden="true" />
                   </button>
                 </span>
               ))}
             </div>
           )}
 
-          <div className="pt-3 border-t border-[#E6E3DC] space-y-2">
-            <div className="text-xs text-[#666973]">Quick add suggestions:</div>
-            <div className="flex flex-wrap gap-1.5">
-              {COMMON_SKILLS.filter(
-                (s) => !profile.technical_skills.some((existing) => existing.toLowerCase() === s.toLowerCase())
-              ).map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  onClick={() => handleAddSkill(s)}
-                  aria-label={`Add suggestion: ${s}`}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#FAF9F6] hover:bg-[#ECE9E2] text-xs text-[#4B4E57] hover:text-[#14151A] border border-[#E6E3DC] transition-colors"
-                >
-                  <Plus className="w-3 h-3" aria-hidden="true" />
-                  <span>{s}</span>
-                </button>
-              ))}
+          {suggestedSkills.length > 0 && (
+            <div className="pt-2 space-y-1.5">
+              <div className="text-xs text-[#6B7280]">Suggested</div>
+              <div className="flex flex-wrap gap-1.5">
+                {suggestedSkills.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => handleAddSkill(s)}
+                    aria-label={`Add ${s}`}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#FAFAFA] hover:bg-[#F4F4F5] text-xs text-[#4B5563] hover:text-[#111318] border border-[#E4E4E7] transition-colors"
+                  >
+                    <Plus className="w-3 h-3" aria-hidden="true" />
+                    <span>{s}</span>
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
 
-          {/* Optional Soft Skills */}
-          <div className="pt-4 border-t border-[#E6E3DC] space-y-3">
-            <label htmlFor="profile-new-soft-skill" className="block text-xs font-semibold text-[#14151A]">
-              Communication & Leadership Skills (optional)
+          <div className="pt-4 border-t border-[#E4E4E7] space-y-3">
+            <label htmlFor="profile-new-soft-skill" className="block text-xs font-medium text-[#111318]">
+              Soft skills
             </label>
             <div className="flex gap-2">
               <input
@@ -400,7 +369,7 @@ export default function UserProfile() {
                     handleAddSoftSkill()
                   }
                 }}
-                placeholder="e.g. Technical Writing, Cross-team Mentoring…"
+                placeholder="Technical writing, mentoring…"
                 className={`${INPUT_FIELD} flex-1`}
               />
               <button type="button" onClick={handleAddSoftSkill} className={BUTTON_SECONDARY}>
@@ -409,21 +378,21 @@ export default function UserProfile() {
               </button>
             </div>
             {profile.soft_skills.length > 0 && (
-              <div className="flex flex-wrap gap-2" role="list" aria-label="Soft skills list">
+              <div className="flex flex-wrap gap-1.5" role="list" aria-label="Soft skills">
                 {profile.soft_skills.map((skill) => (
                   <span
                     key={skill}
                     role="listitem"
-                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F4F2EE] text-[#14151A] border border-[#E6E3DC] text-xs font-medium"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#F4F4F5] text-[#111318] border border-[#E4E4E7] text-xs font-medium"
                   >
                     <span>{skill}</span>
                     <button
                       type="button"
                       onClick={() => handleRemoveSoftSkill(skill)}
-                      className="text-[#666973] hover:text-[#991B1B] rounded-full p-0.5 transition-colors"
+                      className="text-[#6B7280] hover:text-[#B91C1C] rounded-sm p-0.5 transition-colors"
                       aria-label={`Remove ${skill}`}
                     >
-                      <X className="w-3.5 h-3.5" aria-hidden="true" />
+                      <X className="w-3 h-3" aria-hidden="true" />
                     </button>
                   </span>
                 ))}
@@ -432,21 +401,17 @@ export default function UserProfile() {
           </div>
         </Card>
 
-        {/* Work Experience Summary */}
+        {/* Experience Summary */}
         <Card className="p-5 sm:p-6 space-y-3">
-          <div className="flex items-center gap-2 pb-3 border-b border-[#E6E3DC]">
-            <Briefcase className="w-4 h-4 text-[#4338CA]" aria-hidden="true" />
-            <h2 className="text-sm font-semibold text-[#14151A]">
-              <label htmlFor="profile-work-experience">Experience Summary</label>
-            </h2>
-          </div>
-
+          <label htmlFor="profile-work-experience" className="block text-[15px] font-semibold text-[#111318]">
+            Experience summary
+          </label>
           <textarea
             id="profile-work-experience"
             rows={4}
             value={profile.work_experience}
             onChange={(e) => handleChange('work_experience', e.target.value)}
-            placeholder="Summarize your recent roles, architecture work, and measurable outcomes…"
+            placeholder="Summarize recent roles and outcomes…"
             className={`${INPUT_FIELD} resize-y leading-relaxed`}
           />
         </Card>
@@ -461,12 +426,13 @@ export default function UserProfile() {
             ) : (
               <>
                 <Save className="w-4 h-4" aria-hidden="true" />
-                <span>Save Profile</span>
+                <span>Save changes</span>
               </>
             )}
           </button>
         </div>
       </form>
+
       {account && <SignInMethods key={account} />}
     </div>
   )

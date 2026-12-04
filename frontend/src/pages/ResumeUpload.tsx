@@ -50,7 +50,7 @@ export default function ResumeUpload() {
         const list = await apiRequest<ResumeListItem[]>('/api/resumes?limit=5&offset=0')
         if (active && Array.isArray(list)) setRecentResumes(list)
       } catch {
-        // Recent list is supplemental; keep upload workflow unobstructed.
+        // Recent list is supplemental; keep upload available.
       }
     }
     void loadRecent()
@@ -59,7 +59,6 @@ export default function ResumeUpload() {
     }
   }, [])
 
-  // Poll real server status only when an upload returned a non-terminal state (uploaded/pending/processing)
   useEffect(() => {
     if (phase.kind !== 'tracking') return
     let active = true
@@ -159,7 +158,7 @@ export default function ResumeUpload() {
 
     const validationError = validateResumeFile(file)
     if (validationError || !file) {
-      setError(validationError || 'Please choose a PDF or DOCX résumé file.')
+      setError(validationError || 'Select a PDF or DOCX file.')
       return
     }
 
@@ -177,7 +176,7 @@ export default function ResumeUpload() {
       })
 
       if (!data || !Number.isInteger(data.id)) {
-        throw new Error('The server returned an invalid upload response. Please retry.')
+        throw new Error('Invalid upload response. Please retry.')
       }
 
       const stageInfo = describeUploadStage(data.status, data.stage, data.error_detail || data.status_detail)
@@ -246,22 +245,11 @@ export default function ResumeUpload() {
       : null
 
   return (
-    <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-      <PageHeader
-        eyebrow="Résumé Diagnostics"
-        title="Upload Résumé"
-        subtitle="Select or drop a PDF (.pdf) or Word (.docx) document up to 10 MB for structured diagnostic scoring."
-        actions={
-          <Link to="/dashboard" className={BUTTON_SECONDARY}>
-            Back to Dashboard
-          </Link>
-        }
-      />
+    <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+      <PageHeader title="Upload résumé" />
 
       {error && (
-        <AlertBanner tone="error" title="Upload problem">
-          {error}
-        </AlertBanner>
+        <AlertBanner tone="error">{error}</AlertBanner>
       )}
 
       {phase.kind === 'failed' && (
@@ -269,12 +257,8 @@ export default function ResumeUpload() {
           tone="error"
           title={phase.headline}
           action={
-            <button
-              type="button"
-              onClick={() => setPhase({ kind: 'idle' })}
-              className={BUTTON_SECONDARY}
-            >
-              Choose Another File
+            <button type="button" onClick={() => setPhase({ kind: 'idle' })} className={BUTTON_SECONDARY}>
+              Choose another file
             </button>
           }
         >
@@ -282,8 +266,8 @@ export default function ResumeUpload() {
         </AlertBanner>
       )}
 
-      <Card className="p-5 sm:p-8 space-y-6">
-        <form onSubmit={handleSubmit} className="space-y-5">
+      <Card className="p-5 sm:p-6 space-y-5">
+        <form onSubmit={handleSubmit} className="space-y-4">
           <input
             ref={fileInputRef}
             id="resume-file-input"
@@ -298,7 +282,7 @@ export default function ResumeUpload() {
             <div
               role="button"
               tabIndex={0}
-              aria-label="Choose or drop a résumé file in PDF or DOCX format"
+              aria-label="Choose or drop a résumé file (PDF or DOCX up to 10 MB)"
               onDragOver={handleDragOver}
               onDragLeave={handleDragLeave}
               onDrop={handleDrop}
@@ -309,25 +293,17 @@ export default function ResumeUpload() {
                   fileInputRef.current?.click()
                 }
               }}
-              className={`border-2 border-dashed rounded-xl p-8 sm:p-10 text-center cursor-pointer transition-colors flex flex-col items-center justify-center gap-4 ${
+              className={`border border-dashed rounded-lg p-8 text-center cursor-pointer transition-colors flex flex-col items-center justify-center gap-3 ${
                 isDragging
                   ? 'border-[#4338CA] bg-[#EEF2FF]/60'
-                  : 'border-[#D6D2C9] bg-[#FAF9F6] hover:border-[#4338CA] hover:bg-[#F4F2EE]'
+                  : 'border-[#D4D4D8] bg-[#FAFAFA] hover:border-[#4338CA] hover:bg-[#F4F4F5]'
               }`}
             >
-              <div className="w-12 h-12 rounded-xl bg-white border border-[#E6E3DC] flex items-center justify-center text-[#4338CA]">
-                <Upload className="w-5 h-5" aria-hidden="true" />
+              <Upload className="w-5 h-5 text-[#4338CA]" aria-hidden="true" />
+              <div className="space-y-1">
+                <p className="text-sm font-medium text-[#111318]">Drop a file here, or browse</p>
+                <p className="text-xs text-[#6B7280]">PDF or DOCX, max 10 MB</p>
               </div>
-
-              <div className="space-y-1.5">
-                <p className="text-sm font-semibold text-[#14151A]">
-                  Drag and drop your résumé here
-                </p>
-                <p className="text-xs text-[#666973]">
-                  Supported formats: PDF (.pdf) or DOCX (.docx), maximum 10 MB
-                </p>
-              </div>
-
               <button
                 type="button"
                 onClick={(e) => {
@@ -337,25 +313,17 @@ export default function ResumeUpload() {
                 className={BUTTON_SECONDARY}
               >
                 <FolderOpen className="w-4 h-4 text-[#4338CA]" aria-hidden="true" />
-                <span>Browse Files</span>
+                <span>Browse files</span>
               </button>
             </div>
           ) : (
-            <div className="p-4 sm:p-5 rounded-xl bg-[#FAF9F6] border border-[#E6E3DC] space-y-4">
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-start gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-lg bg-white border border-[#E6E3DC] flex items-center justify-center text-[#4338CA] shrink-0">
-                    <FileText className="w-4 h-4" aria-hidden="true" />
-                  </div>
-                  <div className="min-w-0 space-y-1">
-                    <div className="text-sm font-semibold text-[#14151A] break-all">
-                      {file.name}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-[#666973]">
-                      <span className="tabular-data">{formatFileSize(file.size)}</span>
-                      <span>·</span>
-                      <span>{file.name.toLowerCase().endsWith('.pdf') ? 'PDF document' : 'Word DOCX document'}</span>
-                    </div>
+            <div className="space-y-3">
+              <div className="p-3.5 rounded-lg bg-[#FAFAFA] border border-[#E4E4E7] flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <FileText className="w-4 h-4 text-[#4338CA] shrink-0" aria-hidden="true" />
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium text-[#111318] break-all">{file.name}</div>
+                    <div className="text-xs text-[#6B7280] tabular-data">{formatFileSize(file.size)}</div>
                   </div>
                 </div>
 
@@ -363,8 +331,8 @@ export default function ResumeUpload() {
                   <button
                     type="button"
                     onClick={handleClearFile}
-                    className="p-1.5 rounded-lg text-[#666973] hover:text-[#991B1B] hover:bg-[#FEF2F2] transition-colors shrink-0"
-                    aria-label="Remove selected file"
+                    className="p-1.5 rounded-md text-[#6B7280] hover:text-[#B91C1C] hover:bg-[#FEF2F2] transition-colors shrink-0"
+                    aria-label="Remove file"
                   >
                     <X className="w-4 h-4" aria-hidden="true" />
                   </button>
@@ -372,18 +340,9 @@ export default function ResumeUpload() {
               </div>
 
               {phase.kind === 'uploading' && (
-                <div
-                  role="status"
-                  aria-live="polite"
-                  className="p-4 rounded-lg bg-white border border-[#C7D2FE] flex items-start gap-3"
-                >
-                  <Loader2 className="w-4 h-4 text-[#4338CA] animate-spin shrink-0 mt-0.5" aria-hidden="true" />
-                  <div className="space-y-0.5 text-xs">
-                    <div className="font-semibold text-[#14151A]">Uploading file and waiting for server analysis…</div>
-                    <p className="text-[#4B4E57]">
-                      Your file is being uploaded securely. Do not close or resubmit this page.
-                    </p>
-                  </div>
+                <div role="status" aria-live="polite" className="p-3.5 rounded-lg border border-[#C7D2FE] bg-[#EEF2FF]/50 flex items-center gap-2.5 text-xs text-[#111318]">
+                  <Loader2 className="w-4 h-4 text-[#4338CA] animate-spin shrink-0" aria-hidden="true" />
+                  <span>Uploading and analyzing…</span>
                 </div>
               )}
 
@@ -391,24 +350,19 @@ export default function ResumeUpload() {
                 <div
                   role="status"
                   aria-live="polite"
-                  className="p-4 rounded-lg bg-white border border-[#C7D2FE] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  className="p-3.5 rounded-lg border border-[#C7D2FE] bg-[#EEF2FF]/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
                 >
-                  <div className="flex items-start gap-3">
+                  <div className="flex items-start gap-2.5">
                     <Loader2 className="w-4 h-4 text-[#4338CA] animate-spin shrink-0 mt-0.5" aria-hidden="true" />
-                    <div className="space-y-0.5 text-xs">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-semibold text-[#14151A]">{trackingInfo.headline}</span>
+                    <div className="space-y-0.5">
+                      <div className="flex items-center gap-2 font-medium text-[#111318]">
+                        <span>{trackingInfo.headline}</span>
                         <Badge tone="indigo">{phase.status}</Badge>
                       </div>
-                      <p className="text-[#4B4E57]">{trackingInfo.detail}</p>
+                      <p className="text-[#4B5563]">{trackingInfo.detail}</p>
                     </div>
                   </div>
-
-                  <button
-                    type="button"
-                    onClick={handleManualStatusRefresh}
-                    className={`${BUTTON_SECONDARY} self-start sm:self-center`}
-                  >
+                  <button type="button" onClick={handleManualStatusRefresh} className={BUTTON_SECONDARY}>
                     <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>Refresh</span>
                   </button>
@@ -417,56 +371,54 @@ export default function ResumeUpload() {
             </div>
           )}
 
-          <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3 pt-1">
-            {file && !isBusy ? (
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className={BUTTON_SECONDARY}
-              >
-                Choose Different File
-              </button>
-            ) : (
-              <span className="text-xs text-[#666973]">Stored privately in your workspace.</span>
-            )}
+          {file && (
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              {!isBusy ? (
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className={BUTTON_SECONDARY}
+                >
+                  Replace file
+                </button>
+              ) : <span />}
 
-            <button
-              type="submit"
-              disabled={!file || isBusy}
-              className={BUTTON_PRIMARY}
-            >
-              {phase.kind === 'uploading' ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                  <span>Uploading…</span>
-                </>
-              ) : phase.kind === 'tracking' ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                  <span>Analyzing…</span>
-                </>
-              ) : (
-                <>
-                  <span>Upload & Analyze</span>
-                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
-                </>
-              )}
-            </button>
-          </div>
+              <button type="submit" disabled={isBusy} className={BUTTON_PRIMARY}>
+                {phase.kind === 'uploading' ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                    <span>Uploading…</span>
+                  </>
+                ) : phase.kind === 'tracking' ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                    <span>Processing…</span>
+                  </>
+                ) : (
+                  <>
+                    <span>Analyze résumé</span>
+                    <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                  </>
+                )}
+              </button>
+            </div>
+          )}
         </form>
       </Card>
 
       {recentResumes.length > 0 && (
-        <Card className="p-5 space-y-3">
-          <h2 className="text-sm font-semibold text-[#14151A]">Recent Uploads</h2>
-          <div className="divide-y divide-[#E6E3DC]">
+        <Card className="overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-[#E4E4E7]">
+            <h2 className="text-[15px] font-semibold text-[#111318]">Recent uploads</h2>
+          </div>
+          <ul className="divide-y divide-[#E4E4E7]">
             {recentResumes.map((item) => (
-              <div key={item.id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+              <li key={item.id} className="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
                 <div className="min-w-0 space-y-0.5">
-                  <div className="font-medium text-[#14151A] truncate">
+                  <div className="font-medium text-[#111318] truncate">
                     {item.original_name || item.filename}
                   </div>
-                  <div className="flex items-center gap-2 text-[#666973]">
+                  <div className="flex items-center gap-2 text-[#6B7280]">
                     <Clock className="w-3 h-3" aria-hidden="true" />
                     <span>{new Date(item.created_at).toLocaleDateString()}</span>
                     {typeof item.file_size === 'number' && (
@@ -490,17 +442,14 @@ export default function ResumeUpload() {
                     {item.status}
                   </Badge>
                   {item.status === 'processed' && (
-                    <Link
-                      to={`/analysis/${item.id}`}
-                      className="font-semibold text-[#4338CA] hover:underline"
-                    >
-                      Open Report →
+                    <Link to={`/analysis/${item.id}`} className="font-medium text-[#4338CA] hover:underline">
+                      Report →
                     </Link>
                   )}
                 </div>
-              </div>
+              </li>
             ))}
-          </div>
+          </ul>
         </Card>
       )}
     </div>
