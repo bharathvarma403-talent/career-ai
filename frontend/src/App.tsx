@@ -24,9 +24,15 @@ function ProtectedRoute({ children }: { children: ReactNode }) {
 export default function App() {
   return (
     <Router>
-      <div className="min-h-screen bg-[#090A10] text-[#F8FAFC] flex flex-col font-sans selection:bg-[#00E5C9]/20 selection:text-[#00E5C9]">
+      <div className="min-h-screen bg-[#FAF9F6] text-[#14151A] flex flex-col">
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:px-4 focus:py-2 focus:rounded-lg focus:bg-[#4338CA] focus:text-white focus:text-sm focus:font-semibold"
+        >
+          Skip to main content
+        </a>
         <Navbar />
-        <main className="flex-1">
+        <main id="main-content" className="flex-1">
           <Routes>
             <Route path="/" element={<LandingPage />} />
             <Route path="/login" element={<LoginPage />} />

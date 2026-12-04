@@ -1,6 +1,13 @@
 import { useEffect, useState } from 'react'
+import { KeyRound, CheckCircle2, Loader2 } from 'lucide-react'
 import { apiRequest, errorMessage } from '../lib/api'
 import GoogleAuthButton from './GoogleAuthButton'
+import {
+  AlertBanner,
+  BUTTON_PRIMARY,
+  BUTTON_SECONDARY,
+  INPUT_FIELD
+} from './ui/Primitives'
 
 interface Methods {
   google_linked: boolean
@@ -52,39 +59,98 @@ export default function SignInMethods() {
   }
 
   return (
-    <details className="surface-panel p-5 text-sm text-zinc-200" onToggle={event => {
-      setOpen(event.currentTarget.open)
-      if (!event.currentTarget.open) {
-        setEditingPassword(false)
-        setMethods(null)
-        setError('')
-        setNotice('')
-      }
-    }}>
-      <summary className="cursor-pointer font-semibold text-white">Sign-in methods</summary>
-      {open && <div className="mt-4 space-y-3">
-        {notice && <p role="status" className="text-emerald-300">{notice}</p>}
-        {error && <p role="alert" className="text-rose-300">{error}</p>}
-        {!methods && (error
-          ? <button type="button" className="underline" onClick={reloadMethods}>Retry</button>
-          : <p role="status">Loading sign-in methods…</p>)}
-        {methods?.google_linked && <p>Google is connected.</p>}
-        {methods && !methods.google_linked && <div className="max-w-sm space-y-2">
-          <p>Connect the Google account that uses your CareerAI email.</p>
-          <GoogleAuthButton linkAccount label="Connect Google" onSuccess={reloadMethods} />
-        </div>}
-        {methods?.password_setup_available && (editingPassword
-          ? <form className="max-w-sm space-y-3" onSubmit={setPassword}>
-              <label className="block" htmlFor="new-sign-in-password">New CareerAI password</label>
-              <input id="new-sign-in-password" name="password" type="password" autoComplete="new-password" required minLength={6} maxLength={128}
-                className="w-full rounded border border-zinc-600 bg-transparent px-3 py-2" />
-              <div className="flex items-center gap-4">
-                <button type="submit" disabled={saving} className="rounded bg-white px-3 py-2 font-medium text-black">{saving ? 'Saving…' : 'Save password'}</button>
-                <button type="button" disabled={saving} className="underline" onClick={() => { setEditingPassword(false); setError('') }}>Cancel</button>
+    <details
+      className="workspace-card p-5 sm:p-6 text-sm text-[#4B4E57]"
+      onToggle={event => {
+        setOpen(event.currentTarget.open)
+        if (!event.currentTarget.open) {
+          setEditingPassword(false)
+          setMethods(null)
+          setError('')
+          setNotice('')
+        }
+      }}
+    >
+      <summary className="cursor-pointer font-semibold text-[#14151A] flex items-center gap-2 list-none">
+        <KeyRound className="w-4 h-4 text-[#4338CA]" aria-hidden="true" />
+        <span>Sign-in methods</span>
+      </summary>
+      {open && (
+        <div className="mt-4 pt-4 border-t border-[#E6E3DC] space-y-4">
+          {notice && <AlertBanner tone="success">{notice}</AlertBanner>}
+          {error && <AlertBanner tone="error">{error}</AlertBanner>}
+
+          {!methods && (
+            error ? (
+              <button type="button" className={BUTTON_SECONDARY} onClick={reloadMethods}>
+                Retry
+              </button>
+            ) : (
+              <p role="status" className="text-xs text-[#666973] flex items-center gap-2">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#4338CA]" aria-hidden="true" />
+                <span>Loading sign-in methods…</span>
+              </p>
+            )
+          )}
+
+          {methods?.google_linked && (
+            <p className="inline-flex items-center gap-2 text-sm text-[#065F46] bg-[#ECFDF5] border border-[#A7F3D0] rounded-lg px-3 py-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>Google is connected.</span>
+            </p>
+          )}
+
+          {methods && !methods.google_linked && (
+            <div className="max-w-sm space-y-2.5">
+              <p className="text-sm text-[#4B4E57]">Connect the Google account that uses your CareerAI email.</p>
+              <GoogleAuthButton linkAccount label="Connect Google" onSuccess={reloadMethods} />
+            </div>
+          )}
+
+          {methods?.password_setup_available && (
+            editingPassword ? (
+              <form className="max-w-sm space-y-3" onSubmit={setPassword}>
+                <label className="block text-xs font-semibold text-[#14151A]" htmlFor="new-sign-in-password">
+                  New CareerAI password
+                </label>
+                <input
+                  id="new-sign-in-password"
+                  name="password"
+                  type="password"
+                  autoComplete="new-password"
+                  required
+                  minLength={6}
+                  maxLength={128}
+                  className={INPUT_FIELD}
+                />
+                <div className="flex flex-wrap items-center gap-3">
+                  <button type="submit" disabled={saving} className={BUTTON_PRIMARY}>
+                    {saving ? 'Saving…' : 'Save password'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    className={BUTTON_SECONDARY}
+                    onClick={() => { setEditingPassword(false); setError('') }}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <div>
+                <button
+                  type="button"
+                  className={BUTTON_SECONDARY}
+                  onClick={() => { setEditingPassword(true); setNotice('') }}
+                >
+                  Enable email and password sign-in
+                </button>
               </div>
-            </form>
-          : <button type="button" className="underline" onClick={() => { setEditingPassword(true); setNotice('') }}>Enable email and password sign-in</button>)}
-      </div>}
+            )
+          )}
+        </div>
+      )}
     </details>
   )
 }

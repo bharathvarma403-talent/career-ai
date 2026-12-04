@@ -32,7 +32,7 @@ export default function GoogleAuthButton({ onSuccess, onError, linkAccount = fal
   useEffect(() => { callbacks.current = { onSuccess, onError, navigate } }, [onSuccess, onError, navigate])
   const [loading, setLoading] = useState(false)
   const [ready, setReady] = useState(false)
-  const [error, setError] = useState<string | null>(GOOGLE_CLIENT_ID ? null : 'Google sign-in is not configured. Please sign in with email.')
+  const [error, setError] = useState<string | null>(GOOGLE_CLIENT_ID ? null : 'Google sign-in is not configured in this environment. Please use email and password below.')
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
@@ -81,13 +81,14 @@ export default function GoogleAuthButton({ onSuccess, onError, linkAccount = fal
       if (!active || !id || !container.current) return
       try {
         container.current.replaceChildren()
+        const targetWidth = Math.min(Math.max(container.current.clientWidth || 280, 200), 380)
         id.renderButton(container.current, {
-          theme: 'filled_black', size: 'large', text: 'continue_with', shape: 'rectangular',
-          width: Math.min(Math.max(container.current.clientWidth, 200), 360)
+          theme: 'outline', size: 'large', text: 'continue_with', shape: 'rectangular',
+          width: targetWidth
         })
         setReady(true)
       } catch {
-        report('Google sign-in could not start. Please retry.')
+        report('Google sign-in could not start. Please retry or use email sign-in.')
       }
     }
     const initialize = () => {
@@ -130,13 +131,42 @@ export default function GoogleAuthButton({ onSuccess, onError, linkAccount = fal
   }, [attempt, linkAccount])
 
   return (
-    <div className="w-full space-y-2 overflow-hidden" aria-label={label}>
-      <div ref={container} className={`w-full flex justify-center [&_iframe]:max-w-full ${loading ? 'pointer-events-none opacity-50' : ''}`} />
-      {((!ready && !error) || loading) && <p className="text-xs text-zinc-400 flex items-center justify-center gap-2"><Loader2 className="w-4 h-4 animate-spin" />{loading ? 'Connecting…' : 'Loading Google sign-in…'}</p>}
-      {error && <div role="alert" className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/20 text-rose-300 text-xs space-y-2">
-        <p className="flex items-start gap-2"><AlertCircle className="w-4 h-4 shrink-0" />{error}</p>
-        {GOOGLE_CLIENT_ID && <button type="button" className="underline" onClick={() => { setError(null); setAttempt(value => value + 1) }}>Retry Google sign-in</button>}
-      </div>}
+    <div className="w-full min-w-0 space-y-2 overflow-hidden" aria-label={label}>
+      <div
+        ref={container}
+        className={`w-full min-w-0 flex justify-center [&_iframe]:max-w-full [&>div]:max-w-full ${
+          loading ? 'pointer-events-none opacity-60' : ''
+        }`}
+      />
+      {((!ready && !error) || loading) && (
+        <p className="text-xs text-[#666973] flex items-center justify-center gap-2 py-1">
+          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#4338CA]" aria-hidden="true" />
+          <span>{loading ? (linkAccount ? 'Connecting…' : 'Completing Google sign-in…') : 'Loading Google sign-in…'}</span>
+        </p>
+      )}
+      {error && (
+        <div
+          role="alert"
+          className="p-3 rounded-lg bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B] text-xs space-y-1.5"
+        >
+          <p className="flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>{error}</span>
+          </p>
+          {GOOGLE_CLIENT_ID && (
+            <button
+              type="button"
+              className="underline font-medium hover:text-[#7F1D1D] pl-6"
+              onClick={() => {
+                setError(null)
+                setAttempt((value) => value + 1)
+              }}
+            >
+              Retry Google sign-in
+            </button>
+          )}
+        </div>
+      )}
     </div>
   )
 }

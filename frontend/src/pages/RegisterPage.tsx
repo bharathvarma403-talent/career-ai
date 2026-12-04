@@ -1,9 +1,11 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Eye, EyeOff, AlertCircle, CheckCircle2, Loader2, ArrowRight, Lock, Mail, Shield } from 'lucide-react'
-import { apiRequest, errorMessage, saveSession } from '../lib/api'
+import { Eye, EyeOff, CheckCircle2, Loader2, ArrowRight, ShieldCheck } from 'lucide-react'
+import { ApiError, apiRequest, errorMessage, saveSession } from '../lib/api'
 import type { AuthResponse } from '../lib/api'
 import GoogleAuthButton from '../components/GoogleAuthButton'
+import BrandMark from '../components/BrandMark'
+import { AlertBanner, BUTTON_PRIMARY, Card, INPUT_FIELD } from '../components/ui/Primitives'
 
 export default function RegisterPage() {
   const navigate = useNavigate()
@@ -11,166 +13,196 @@ export default function RegisterPage() {
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [recoveryHint, setRecoveryHint] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
 
+  const passwordBytes = new TextEncoder().encode(password).length
   const isPasswordLongEnough = password.length >= 6
-  const doPasswordsMatch = password && confirmPassword && password === confirmPassword
+  const isWithinByteLimit = passwordBytes <= 72
+  const doPasswordsMatch = Boolean(password && confirmPassword && password === confirmPassword)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError(null)
+    setRecoveryHint(null)
 
-    if (!email || !password || !confirmPassword) {
-      setError('Please fill in all required fields.')
+    const trimmedEmail = email.trim()
+    if (!trimmedEmail || !password || !confirmPassword) {
+      setError('Complete your email address, password, and confirmation.')
       return
     }
-
     if (!isPasswordLongEnough) {
       setError('Password must contain at least 6 characters.')
       return
     }
-
+    if (!isWithinByteLimit) {
+      setError('Password must not exceed 72 UTF-8 bytes.')
+      return
+    }
     if (password !== confirmPassword) {
       setError('Passwords do not match.')
       return
     }
 
     setLoading(true)
-
     try {
       const data = await apiRequest<AuthResponse>('/api/auth/register', {
-        method: 'POST', body: JSON.stringify({ email: email.trim(), password })
+        method: 'POST',
+        body: JSON.stringify({ email: trimmedEmail, password })
       })
       saveSession(data)
       navigate('/dashboard')
     } catch (failure) {
-      setError(errorMessage(failure))
+      const msg = errorMessage(failure)
+      setError(msg)
+      if (failure instanceof ApiError && failure.status === 400 && msg.toLowerCase().includes('already')) {
+        setRecoveryHint('That email already has an account—switch to Sign In below.')
+      }
     } finally {
       setLoading(false)
     }
   }
 
   return (
-    <div className="relative min-h-[calc(100vh-56px)] flex items-center justify-center px-4 py-12 bg-[#090A0D] overflow-hidden">
-      {/* Ambient background glow & grid */}
-      <div className="absolute inset-0 bg-[radial-gradient(ellipse_80%_50%_at_50%_-10%,rgba(59,130,246,0.12),transparent)] pointer-events-none" />
-      <div className="absolute inset-0 bg-[radial-gradient(#1A1D27_1px,transparent_1px)] [background-size:28px_28px] opacity-40 pointer-events-none" />
-
-      <div className="relative w-full max-w-md space-y-6">
-        {/* Header */}
-        <div className="text-center space-y-2">
-          <div className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-[#14161E] border border-[#262834] shadow-inner mb-1">
-            <span className="font-mono font-bold text-sm text-white">C/</span>
+    <div className="min-h-[calc(100vh-128px)] flex items-center justify-center px-4 py-10 sm:py-14 bg-[#FAF9F6]">
+      <div className="w-full max-w-[420px] min-w-0 space-y-6">
+        <div className="text-center space-y-2.5">
+          <div className="flex justify-center">
+            <BrandMark compact />
           </div>
-          <h1 className="text-2xl font-bold tracking-tight text-white">
+          <h1 className="text-2xl font-semibold tracking-tight text-[#14151A]">
             Create your account
           </h1>
-          <p className="text-xs text-zinc-400">
-            Start analyzing your resume and accelerating your career.
+          <p className="text-sm text-[#4B4E57]">
+            Set up your private workspace to audit résumés and benchmark skills.
           </p>
         </div>
 
-        {/* Card Container */}
-        <div className="rounded-2xl bg-[#0D0F14]/90 backdrop-blur-xl border border-[#20232B] shadow-2xl p-5 sm:p-8 space-y-5 overflow-hidden">
-          {/* Google Sign In */}
+        <Card className="p-5 sm:p-7 space-y-5 overflow-hidden">
           <GoogleAuthButton
             label="Continue with Google"
             onSuccess={() => navigate('/dashboard')}
-            onError={(msg) => setError(msg)}
+            onError={(msg) => {
+              setError(msg)
+              setRecoveryHint(
+                msg.toLowerCase().includes('password')
+                  ? 'This email already uses password sign-in. Go to Sign In to access it.'
+                  : null
+              )
+            }}
           />
 
-          {/* Divider */}
-          <div className="relative flex items-center justify-center">
-            <div className="absolute inset-0 flex items-center">
-              <div className="w-full border-t border-[#1F222A]" />
-            </div>
-            <span className="relative px-3 bg-[#0D0F14] text-[11px] uppercase tracking-wider text-zinc-500 font-mono">
-              or continue with email
+          <div className="relative flex items-center justify-center" aria-hidden="true">
+            <div className="w-full border-t border-[#E6E3DC]" />
+            <span className="px-3 bg-white text-xs text-[#666973] whitespace-nowrap">
+              or register with email
             </span>
+            <div className="w-full border-t border-[#E6E3DC]" />
           </div>
 
           {error && (
-            <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/20 text-rose-300 text-xs flex items-start gap-2 animate-in fade-in">
-              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-              <span>{error}</span>
-            </div>
+            <AlertBanner tone="error" title="Could not create account">
+              <p>{error}</p>
+              {recoveryHint && <p className="mt-1 text-xs opacity-90">{recoveryHint}</p>}
+            </AlertBanner>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label className="block text-xs font-medium text-zinc-300 mb-1.5 flex items-center gap-1.5">
-                <Mail className="w-3.5 h-3.5 text-zinc-400" />
-                <span>Email address</span>
+          <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+            <div className="space-y-1.5">
+              <label htmlFor="register-email" className="block text-xs font-medium text-[#14151A]">
+                Email address
               </label>
               <input
+                id="register-email"
                 type="email"
+                autoComplete="email"
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="name@company.com"
-                className="w-full px-3.5 py-2.5 rounded-lg bg-[#12141A] border border-[#242730] text-xs text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-blue-500/80 focus:ring-1 focus:ring-blue-500/20 transition"
+                placeholder="you@example.com"
+                className={INPUT_FIELD}
               />
             </div>
 
-            <div>
-              <label className="block text-xs font-medium text-zinc-300 mb-1.5 flex items-center gap-1.5">
-                <Lock className="w-3.5 h-3.5 text-zinc-400" />
-                <span>Password</span>
+            <div className="space-y-1.5">
+              <label htmlFor="register-password" className="block text-xs font-medium text-[#14151A]">
+                Password
               </label>
               <div className="relative">
                 <input
+                  id="register-password"
                   type={showPassword ? 'text' : 'password'}
+                  autoComplete="new-password"
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Minimum 6 characters"
-                  className="w-full pl-3.5 pr-10 py-2.5 rounded-lg bg-[#12141A] border border-[#242730] text-xs text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-blue-500/80 focus:ring-1 focus:ring-blue-500/20 transition"
+                  placeholder="At least 6 characters"
+                  aria-describedby="register-password-rules"
+                  className={`${INPUT_FIELD} pr-11`}
                 />
                 <button
                   type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute inset-y-0 right-0 pr-3 flex items-center text-zinc-500 hover:text-zinc-300 transition"
-                  tabIndex={-1}
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  aria-pressed={showPassword}
+                  className="absolute inset-y-0 right-0 px-3 flex items-center text-[#666973] hover:text-[#14151A] rounded-r-lg transition-colors"
                 >
-                  {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  {showPassword ? <EyeOff className="w-4 h-4" aria-hidden="true" /> : <Eye className="w-4 h-4" aria-hidden="true" />}
                 </button>
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-medium text-zinc-300 mb-1.5 flex items-center gap-1.5">
-                <Lock className="w-3.5 h-3.5 text-zinc-400" />
-                <span>Confirm password</span>
+            <div className="space-y-1.5">
+              <label htmlFor="register-confirm-password" className="block text-xs font-medium text-[#14151A]">
+                Confirm password
               </label>
-              <input
-                type={showPassword ? 'text' : 'password'}
-                required
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                placeholder="Repeat password"
-                className="w-full px-3.5 py-2.5 rounded-lg bg-[#12141A] border border-[#242730] text-xs text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-blue-500/80 focus:ring-1 focus:ring-blue-500/20 transition"
-              />
+              <div className="relative">
+                <input
+                  id="register-confirm-password"
+                  type={showConfirmPassword ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  required
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Re-enter your password"
+                  className={`${INPUT_FIELD} pr-11`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowConfirmPassword((prev) => !prev)}
+                  aria-label={showConfirmPassword ? 'Hide confirmation password' : 'Show confirmation password'}
+                  aria-pressed={showConfirmPassword}
+                  className="absolute inset-y-0 right-0 px-3 flex items-center text-[#666973] hover:text-[#14151A] rounded-r-lg transition-colors"
+                >
+                  {showConfirmPassword ? <EyeOff className="w-4 h-4" aria-hidden="true" /> : <Eye className="w-4 h-4" aria-hidden="true" />}
+                </button>
+              </div>
             </div>
 
-            {/* Validation Checklist */}
-            <div className="space-y-1.5 pt-1 text-[11px] text-zinc-400">
-              <div className="flex items-center gap-1.5">
+            <div id="register-password-rules" className="space-y-1.5 pt-0.5 text-xs">
+              <div className="flex items-center gap-2">
                 <CheckCircle2
-                  className={`w-3.5 h-3.5 ${isPasswordLongEnough ? 'text-emerald-400' : 'text-zinc-600'
-                    }`}
+                  className={`w-3.5 h-3.5 shrink-0 ${isPasswordLongEnough ? 'text-[#166534]' : 'text-[#B9B4A9]'}`}
+                  aria-hidden="true"
                 />
-                <span className={isPasswordLongEnough ? 'text-zinc-200' : 'text-zinc-500'}>
+                <span className={isPasswordLongEnough ? 'text-[#14151A]' : 'text-[#666973]'}>
                   At least 6 characters
                 </span>
               </div>
+              {!isWithinByteLimit && (
+                <div className="text-[#991B1B] font-medium">
+                  Password exceeds the 72-byte security limit.
+                </div>
+              )}
               {confirmPassword && (
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-2">
                   <CheckCircle2
-                    className={`w-3.5 h-3.5 ${doPasswordsMatch ? 'text-emerald-400' : 'text-zinc-600'
-                      }`}
+                    className={`w-3.5 h-3.5 shrink-0 ${doPasswordsMatch ? 'text-[#166534]' : 'text-[#B9B4A9]'}`}
+                    aria-hidden="true"
                   />
-                  <span className={doPasswordsMatch ? 'text-zinc-200' : 'text-zinc-500'}>
+                  <span className={doPasswordsMatch ? 'text-[#14151A]' : 'text-[#666973]'}>
                     Passwords match
                   </span>
                 </div>
@@ -180,39 +212,36 @@ export default function RegisterPage() {
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-2.5 px-4 rounded-lg font-semibold text-xs text-zinc-950 bg-white hover:bg-zinc-200 disabled:opacity-50 transition flex items-center justify-center gap-1.5 shadow-sm"
+              className={`${BUTTON_PRIMARY} w-full`}
             >
               {loading ? (
                 <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-zinc-950" />
-                  <span>Creating account...</span>
+                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                  <span>Creating account…</span>
                 </>
               ) : (
                 <>
                   <span>Create Account</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
+                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
                 </>
               )}
             </button>
           </form>
 
-
-
-          <div className="pt-3 border-t border-[#1C1F27] text-center">
-            <p className="text-xs text-zinc-400">
+          <div className="pt-4 border-t border-[#E6E3DC] text-center">
+            <p className="text-xs text-[#4B4E57]">
               Already have an account?{' '}
-              <Link to="/login" className="text-white hover:underline font-medium">
+              <Link to="/login" className="text-[#4338CA] hover:text-[#3730A3] font-semibold hover:underline">
                 Sign in
               </Link>
             </p>
           </div>
-        </div>
+        </Card>
 
-        {/* Security Tagline */}
-        <div className="flex items-center justify-center gap-2 text-[11px] text-zinc-500">
-          <Shield className="w-3.5 h-3.5 text-zinc-400" />
-          <span>Encrypted with TLS 1.3 & bcrypt</span>
-        </div>
+        <p className="flex items-center justify-center gap-1.5 text-xs text-[#666973]">
+          <ShieldCheck className="w-3.5 h-3.5 text-[#4338CA]" aria-hidden="true" />
+          <span>Protected with HTTPS & bcrypt password hashing</span>
+        </p>
       </div>
     </div>
   )

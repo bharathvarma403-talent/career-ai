@@ -9,41 +9,54 @@ import {
   Upload,
   Target,
   Loader2,
+  ArrowRight,
   ArrowUpRight,
-  MessageSquare
+  MessageSquare,
+  Compass,
+  UserCheck
 } from 'lucide-react'
+import {
+  formatFileSize,
+  interpretResumeScore,
+  sortIssuesByPriority
+} from '../lib/resume'
+import type { ResumeListItem } from '../lib/resume'
+import { AlertBanner, Badge, BUTTON_PRIMARY, BUTTON_SECONDARY, Card, PageHeader } from '../components/ui/Primitives'
 
-interface ResumeItem {
-  id: number
-  filename: string
-  created_at: string
-  status: string
-  analysis?: {
-    overall_score: number
-    formatting_score: number
-    impact_score: number
-    experience_score: number
-    skills_score: number
-    issues?: Array<{
-      category: string
-      severity: string
-      description: string
-      recommendation: string
-    }>
-  }
+interface AnalysisDetail {
+  overall_score: number
+  source: 'gemini' | 'fallback'
+  disclaimer: string
+  section_scores: Record<string, number>
+  issues: Array<{
+    category: string
+    severity: string
+    description: string
+    recommendation: string
+  }>
 }
 
 interface ProfileData {
-  full_name?: string
+  full_name?: string | null
   target_role?: string
-  experience_level?: string
-  technical_skills?: string[]
+  technical_skills?: string[] | null
 }
 
 interface CareerRecs {
   target_role?: string
-  fit_percentage?: number
+  match_percentage?: number
   missing_skills?: string[]
+  existing_skills?: string[]
+}
+
+const SECTION_LABELS: Record<string, string> = {
+  contact_info: 'Contact Info',
+  summary: 'Summary',
+  work_experience: 'Experience',
+  experience: 'Experience',
+  projects: 'Projects',
+  skills: 'Skills',
+  education: 'Education'
 }
 
 export default function Dashboard() {
@@ -51,8 +64,8 @@ export default function Dashboard() {
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
   const [profile, setProfile] = useState<ProfileData | null>(null)
-  const [resumes, setResumes] = useState<ResumeItem[]>([])
-  const [latestAnalysis, setLatestAnalysis] = useState<ResumeItem['analysis'] | null>(null)
+  const [resumes, setResumes] = useState<ResumeListItem[]>([])
+  const [latestAnalysis, setLatestAnalysis] = useState<AnalysisDetail | null>(null)
   const [careerRecs, setCareerRecs] = useState<CareerRecs | null>(null)
   const [conversationCount, setConversationCount] = useState<number>(0)
 
@@ -60,311 +73,581 @@ export default function Dashboard() {
   const email = localStorage.getItem('email') || 'Candidate'
 
   useEffect(() => {
+    let active = true
     async function loadDashboardData() {
       if (!token) {
         setLoading(false)
         return
       }
-
+      setLoading(true)
+      setError('')
       try {
-        setError('')
-        const [profile, resumes, careers, conversations] = await Promise.all([
-          apiRequest<ProfileData & {desired_job_roles?: string[]}>('/api/profile'),
-          apiRequest<ResumeItem[]>('/api/resumes'),
-          apiRequest<Array<CareerRecs & {match_percentage?: number}>>('/api/career/recommendations'),
-          apiRequest<Array<{id: number}>>('/api/chat/conversations')
+        const [profileRes, resumesRes, careersRes, conversationsRes] = await Promise.all([
+          apiRequest<ProfileData & { desired_job_roles?: string[] }>('/api/profile'),
+          apiRequest<ResumeListItem[]>('/api/resumes'),
+          apiRequest<CareerRecs[]>('/api/career/recommendations'),
+          apiRequest<Array<{ id: number }>>('/api/chat/conversations')
         ])
-        setProfile({...profile, target_role: profile.desired_job_roles?.[0]})
-        setResumes(resumes)
-        setConversationCount(conversations.length)
-        setCareerRecs(careers[0] ? {...careers[0], fit_percentage: careers[0].match_percentage} : null)
-        if (resumes[0]?.status === 'processed') {
-          const analysis = await apiRequest<{overall_score: number; section_scores: Record<string, number>; detected_mistakes: Array<{category: string; severity: string; message: string; suggestion: string}>}>(`/api/resumes/${resumes[0].id}/analysis`)
-          setLatestAnalysis({overall_score: analysis.overall_score,
-            formatting_score: analysis.section_scores.contact_info ?? 0,
-            impact_score: analysis.section_scores.projects ?? 0,
-            experience_score: analysis.section_scores.work_experience ?? 0,
-            skills_score: analysis.section_scores.skills ?? 0,
-            issues: analysis.detected_mistakes.map(issue => ({category: issue.category, severity: issue.severity, description: issue.message, recommendation: issue.suggestion}))})
+        if (!active) return
+
+        setProfile({ ...profileRes, target_role: profileRes.desired_job_roles?.[0] })
+        setResumes(Array.isArray(resumesRes) ? resumesRes : [])
+        setConversationCount(Array.isArray(conversationsRes) ? conversationsRes.length : 0)
+        setCareerRecs(careersRes?.[0] ?? null)
+
+        const newest = resumesRes?.[0]
+        if (newest && newest.status === 'processed') {
+          try {
+            const analysis = await apiRequest<{
+              overall_score: number
+              source?: 'gemini' | 'fallback'
+              disclaimer?: string
+              section_scores: Record<string, number> | null
+              detected_mistakes: Array<{ category: string; severity: string; message: string; suggestion: string }> | null
+            }>(`/api/resumes/${newest.id}/analysis`)
+            if (!active) return
+            setLatestAnalysis({
+              overall_score: analysis.overall_score,
+              source: analysis.source === 'gemini' ? 'gemini' : 'fallback',
+              disclaimer: analysis.disclaimer || '',
+              section_scores: analysis.section_scores || {},
+              issues: sortIssuesByPriority(
+                (analysis.detected_mistakes || []).map((issue) => ({
+                  category: issue.category,
+                  severity: issue.severity,
+                  description: issue.message,
+                  recommendation: issue.suggestion
+                }))
+              )
+            })
+          } catch {
+            if (active) setLatestAnalysis(null)
+          }
+        } else {
+          setLatestAnalysis(null)
         }
       } catch (failure) {
-        setError(errorMessage(failure))
+        if (active) setError(errorMessage(failure))
       } finally {
-        setLoading(false)
+        if (active) setLoading(false)
       }
     }
-
-    loadDashboardData()
+    void loadDashboardData()
+    return () => {
+      active = false
+    }
   }, [token, attempt])
 
   if (loading) {
     return (
-      <div className="min-h-[70vh] flex flex-col items-center justify-center gap-2">
-        <Loader2 className="w-5 h-5 text-zinc-400 animate-spin" />
-        <span className="text-xs text-zinc-500 font-mono">Loading dashboard...</span>
+      <div className="min-h-[65vh] flex flex-col items-center justify-center gap-3 px-4">
+        <Loader2 className="w-5 h-5 text-[#4338CA] animate-spin" aria-hidden="true" />
+        <span className="text-sm text-[#4B4E57]">Loading your workspace…</span>
       </div>
     )
   }
 
-  if (error) return <div className="p-8"><p role="alert">{error}</p><button onClick={() => setAttempt(value => value + 1)}>Retry</button></div>
+  if (error) {
+    return (
+      <div className="max-w-3xl mx-auto px-4 sm:px-6 py-12">
+        <AlertBanner
+          tone="error"
+          title="Could not load dashboard"
+          action={
+            <button type="button" onClick={() => setAttempt((v) => v + 1)} className={BUTTON_SECONDARY}>
+              Retry
+            </button>
+          }
+        >
+          {error}
+        </AlertBanner>
+      </div>
+    )
+  }
 
-  const technicalSkillsCount = Array.isArray(profile?.technical_skills)
-    ? profile.technical_skills.length
-    : 0
+  const displayName = profile?.full_name || localStorage.getItem('user_name') || email.split('@')[0]
+  const technicalSkillsCount = Array.isArray(profile?.technical_skills) ? profile.technical_skills.length : 0
+  const latestResume = resumes[0] || null
+  const latestScore = typeof latestAnalysis?.overall_score === 'number' ? latestAnalysis.overall_score : null
+  const scoreBand = latestScore !== null ? interpretResumeScore(latestScore) : null
+  const roleFitPct = typeof careerRecs?.match_percentage === 'number' ? careerRecs.match_percentage : null
 
-  const latestScore = latestAnalysis?.overall_score ?? (resumes[0]?.analysis?.overall_score || null)
+  const getNextAction = () => {
+    if (!latestResume) {
+      return {
+        badge: 'Getting started',
+        title: 'Upload your first résumé for a structured audit',
+        description:
+          'Submit a PDF or DOCX résumé (up to 10 MB) to get an overall score, prioritized section fixes, and concrete bullet rewrites.',
+        ctaLabel: 'Upload Résumé',
+        ctaTo: '/upload',
+        secondaryLabel: technicalSkillsCount === 0 ? 'Add Profile Skills' : undefined,
+        secondaryTo: technicalSkillsCount === 0 ? '/profile' : undefined
+      }
+    }
+    if (latestResume.status === 'processing' || latestResume.status === 'pending' || latestResume.status === 'uploaded') {
+      return {
+        badge: 'In progress',
+        title: `Analysis in progress for ${latestResume.original_name || latestResume.filename}`,
+        description: 'Your uploaded file is awaiting completion. Check the upload view or refresh in a moment.',
+        ctaLabel: 'View Upload Status',
+        ctaTo: '/upload',
+        secondaryLabel: 'Update Profile',
+        secondaryTo: '/profile'
+      }
+    }
+    if (latestResume.status === 'error' || latestResume.status === 'failed') {
+      return {
+        badge: 'Attention needed',
+        title: `Processing failed for ${latestResume.original_name || latestResume.filename}`,
+        description: 'Try uploading a clean PDF or DOCX copy so we can extract text and generate your diagnostic report.',
+        ctaLabel: 'Upload Another Copy',
+        ctaTo: '/upload',
+        secondaryLabel: 'Open Career Chat',
+        secondaryTo: '/chat'
+      }
+    }
+    if (technicalSkillsCount === 0) {
+      return {
+        badge: 'Recommended next step',
+        title: 'Add your technical skills to unlock role match scoring',
+        description:
+          'Your résumé audit is ready, but your Profile currently has 0 skills. Registering your skills lets CareerAI calculate accurate role matches.',
+        ctaLabel: 'Add Profile Skills',
+        ctaTo: '/profile',
+        secondaryLabel: 'Review Résumé Report',
+        secondaryTo: `/analysis/${latestResume.id}`
+      }
+    }
+    if (latestAnalysis && latestAnalysis.issues.length > 0) {
+      const topIssue = latestAnalysis.issues[0]
+      return {
+        badge: 'Top résumé priority',
+        title: `Improve ${topIssue.category.replace(/_/g, ' ')} on your latest résumé`,
+        description: topIssue.recommendation || topIssue.description,
+        ctaLabel: 'Open Full Analysis',
+        ctaTo: `/analysis/${latestResume.id}`,
+        secondaryLabel: 'Practice in Advisor',
+        secondaryTo: '/chat'
+      }
+    }
+    return {
+      badge: 'Keep momentum',
+      title: `Explore skill priorities for ${careerRecs?.target_role || profile?.target_role || 'your target role'}`,
+      description: 'Compare your verified skills against target roles or rehearse interview questions with CareerAI.',
+      ctaLabel: 'View Role Benchmarks',
+      ctaTo: '/career',
+      secondaryLabel: 'Upload Updated Résumé',
+      secondaryTo: '/upload'
+    }
+  }
+
+  const nextAction = getNextAction()
+  const sectionEntries = latestAnalysis
+    ? Object.entries(latestAnalysis.section_scores).filter(([, val]) => typeof val === 'number')
+    : []
 
   return (
-    <div className="relative min-h-[calc(100vh-56px)] bg-[#090A0D] overflow-hidden">
-      <div className="absolute inset-0 bg-[radial-gradient(ellipse_80%_50%_at_50%_-10%,rgba(59,130,246,0.08),transparent)] pointer-events-none" />
-      <div className="absolute inset-0 bg-[radial-gradient(#1A1D27_1px,transparent_1px)] [background-size:28px_28px] opacity-35 pointer-events-none" />
-      
-      <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-        {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-6 border-b border-[#202227] gap-4">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-white">
-            Welcome, {profile?.full_name || localStorage.getItem('user_name') || email.split('@')[0]}
-          </h1>
-          <p className="text-xs text-zinc-400 mt-0.5">
-            Targeting: <span className="text-zinc-200 font-medium">{profile?.target_role || 'Not set (update in Profile)'}</span>
-          </p>
-        </div>
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+      <PageHeader
+        eyebrow="Workspace"
+        title={`Welcome back, ${displayName}`}
+        subtitle={
+          <>
+            Target role:{' '}
+            <span className="font-medium text-[#14151A]">
+              {profile?.target_role || careerRecs?.target_role || 'Not set yet'}
+            </span>
+          </>
+        }
+        actions={
+          <>
+            <Link to="/chat" className={BUTTON_SECONDARY}>
+              <MessageSquare className="w-4 h-4 text-[#4338CA]" aria-hidden="true" />
+              <span>Career Advisor</span>
+            </Link>
+            <Link to="/upload" className={BUTTON_PRIMARY}>
+              <Upload className="w-4 h-4" aria-hidden="true" />
+              <span>Upload Résumé</span>
+            </Link>
+          </>
+        }
+      />
 
-        <div className="flex items-center gap-2">
-          <Link
-            to="/upload"
-            className="px-3.5 py-1.5 rounded-md text-xs font-semibold text-zinc-950 bg-white hover:bg-zinc-200 transition flex items-center gap-1.5"
-          >
-            <Upload className="w-3.5 h-3.5" />
-            <span>Upload Resume</span>
-          </Link>
-          <Link
-            to="/chat"
-            className="px-3.5 py-1.5 rounded-md text-xs font-medium text-zinc-300 bg-[#141519] hover:bg-[#1A1C22] border border-[#262830] transition flex items-center gap-1.5"
-          >
-            <MessageSquare className="w-3.5 h-3.5 text-zinc-400" />
-            <span>Career Chat</span>
-          </Link>
-        </div>
-      </div>
+      {/* Next Useful Action Lead Card */}
+      <Card className="p-5 sm:p-6 border-[#C7D2FE] bg-[#EEF2FF]/45">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+          <div className="space-y-2 max-w-2xl">
+            <Badge tone="indigo">{nextAction.badge}</Badge>
+            <h2 className="text-lg sm:text-xl font-semibold text-[#14151A]">{nextAction.title}</h2>
+            <p className="text-sm text-[#4B4E57] leading-relaxed">{nextAction.description}</p>
+          </div>
 
-      {/* 4 Metric Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="surface-panel p-4 space-y-1">
-          <div className="text-[11px] font-mono text-zinc-400">ATS Resume Score</div>
-          <div className="text-2xl font-bold text-white font-mono tabular-data">
-            {latestScore !== null ? `${latestScore}/100` : '—'}
-          </div>
-          <div className="text-[11px] text-zinc-400">
-            {latestScore !== null ? (latestScore >= 80 ? 'Good ATS match' : 'Needs improvements') : 'No resume uploaded'}
-          </div>
-        </div>
-
-        <div className="surface-panel p-4 space-y-1">
-          <div className="text-[11px] font-mono text-zinc-400">Verified Skills</div>
-          <div className="text-2xl font-bold text-white font-mono tabular-data">
-            {technicalSkillsCount}
-          </div>
-          <div className="text-[11px] text-zinc-400 flex items-center justify-between">
-            <span>In your profile</span>
-            <Link to="/profile" className="text-zinc-300 hover:underline">Edit</Link>
-          </div>
-        </div>
-
-        <div className="surface-panel p-4 space-y-1">
-          <div className="text-[11px] font-mono text-zinc-400">Target Role Match</div>
-          <div className="text-2xl font-bold text-white font-mono tabular-data">
-            {careerRecs?.fit_percentage ? `${careerRecs.fit_percentage}%` : '—'}
-          </div>
-          <div className="text-[11px] text-zinc-400 truncate">
-            {careerRecs?.target_role || 'Set in profile'}
-          </div>
-        </div>
-
-        <div className="surface-panel p-4 space-y-1">
-          <div className="text-[11px] font-mono text-zinc-400">Chat Sessions</div>
-          <div className="text-2xl font-bold text-white font-mono tabular-data">
-            {conversationCount}
-          </div>
-          <div className="text-[11px] text-zinc-400 flex items-center justify-between">
-            <span>Active threads</span>
-            <Link to="/chat" className="text-zinc-300 hover:underline">Open</Link>
-          </div>
-        </div>
-      </div>
-
-      {/* Main Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left: Latest Resume Report */}
-        <div className="lg:col-span-8 space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-white flex items-center gap-2">
-              <FileText className="w-4 h-4 text-zinc-400" />
-              <span>Latest Resume Audit</span>
-            </h2>
-            {resumes.length > 0 && (
-              <Link
-                to={`/analysis/${resumes[0].id}`}
-                className="text-xs text-zinc-300 hover:text-white flex items-center gap-1 font-medium"
-              >
-                <span>View Full Report</span>
-                <ArrowUpRight className="w-3.5 h-3.5" />
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <Link to={nextAction.ctaTo} className={BUTTON_PRIMARY}>
+              <span>{nextAction.ctaLabel}</span>
+              <ArrowRight className="w-4 h-4" aria-hidden="true" />
+            </Link>
+            {nextAction.secondaryLabel && nextAction.secondaryTo && (
+              <Link to={nextAction.secondaryTo} className={BUTTON_SECONDARY}>
+                <span>{nextAction.secondaryLabel}</span>
               </Link>
             )}
           </div>
+        </div>
+      </Card>
 
-          {resumes.length === 0 ? (
-            <div className="surface-panel p-8 text-center space-y-3">
-              <Upload className="w-6 h-6 text-zinc-400 mx-auto" />
-              <div className="space-y-1">
-                <h3 className="font-semibold text-white text-sm">No resume uploaded yet</h3>
-                <p className="text-xs text-zinc-400 max-w-sm mx-auto">
-                  Upload your PDF or DOCX file to get ATS scores and bullet point rewrites.
-                </p>
+      {/* 4 Key Summary Metrics */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <Card className="p-4 space-y-1.5">
+          <div className="text-xs font-medium text-[#666973]">Latest Résumé Score</div>
+          <div className="flex items-baseline gap-2">
+            <span className="text-2xl font-semibold text-[#14151A] tabular-data">
+              {latestScore !== null ? `${latestScore}/100` : '—'}
+            </span>
+            {scoreBand && <Badge tone={scoreBand.tone}>{scoreBand.label}</Badge>}
+          </div>
+          <div className="text-xs text-[#666973]">
+            {latestAnalysis
+              ? latestAnalysis.source === 'gemini'
+                ? 'Gemini AI assessment'
+                : 'Rule-based diagnostic'
+              : latestResume
+                ? `Status: ${latestResume.status}`
+                : 'No résumé uploaded yet'}
+          </div>
+        </Card>
+
+        <Card className="p-4 space-y-1.5">
+          <div className="text-xs font-medium text-[#666973]">Verified Profile Skills</div>
+          <div className="text-2xl font-semibold text-[#14151A] tabular-data">{technicalSkillsCount}</div>
+          <div className="text-xs text-[#666973] flex items-center justify-between gap-2">
+            <span>{technicalSkillsCount === 0 ? 'Add skills for role matching' : 'Used for role match scores'}</span>
+            <Link to="/profile" className="text-[#4338CA] font-medium hover:underline shrink-0">
+              Edit
+            </Link>
+          </div>
+        </Card>
+
+        <Card className="p-4 space-y-1.5">
+          <div className="text-xs font-medium text-[#666973]">Target Role Match</div>
+          <div className="text-2xl font-semibold text-[#14151A] tabular-data">
+            {roleFitPct !== null ? `${roleFitPct}%` : '—'}
+          </div>
+          <div className="text-xs text-[#666973] flex items-center justify-between gap-2">
+            <span className="truncate">{careerRecs?.target_role || profile?.target_role || 'Not set'}</span>
+            <Link to="/career" className="text-[#4338CA] font-medium hover:underline shrink-0">
+              Explore
+            </Link>
+          </div>
+        </Card>
+
+        <Card className="p-4 space-y-1.5">
+          <div className="text-xs font-medium text-[#666973]">Advisor Threads</div>
+          <div className="text-2xl font-semibold text-[#14151A] tabular-data">{conversationCount}</div>
+          <div className="text-xs text-[#666973] flex items-center justify-between gap-2">
+            <span>Saved conversations</span>
+            <Link to="/chat" className="text-[#4338CA] font-medium hover:underline shrink-0">
+              Open
+            </Link>
+          </div>
+        </Card>
+      </div>
+
+      {/* Workspace Two-Column Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left: Latest Résumé & Priority Improvements */}
+        <div className="lg:col-span-8 space-y-6">
+          <Card className="p-5 sm:p-6 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#E6E3DC]">
+              <div className="flex items-center gap-2">
+                <FileText className="w-4 h-4 text-[#4338CA]" aria-hidden="true" />
+                <h2 className="text-base font-semibold text-[#14151A]">Latest Résumé & Analysis</h2>
               </div>
-              <div className="flex items-center justify-center gap-2.5 pt-1">
+              {latestResume && latestResume.status === 'processed' && (
                 <Link
-                  to="/upload"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-semibold text-zinc-950 bg-white hover:bg-zinc-200 transition"
+                  to={`/analysis/${latestResume.id}`}
+                  className="text-xs font-semibold text-[#4338CA] hover:text-[#3730A3] inline-flex items-center gap-1"
                 >
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>Upload Resume</span>
+                  <span>Full Diagnostic Report</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
                 </Link>
-                
-              </div>
+              )}
             </div>
-          ) : (
-            <div className="surface-panel p-5 space-y-4">
-              <div className="flex items-center justify-between pb-3 border-b border-[#202227]">
-                <div>
-                  <div className="text-sm font-semibold text-white truncate max-w-md">
-                    {resumes[0].filename}
-                  </div>
-                  <div className="flex items-center gap-2 text-[11px] text-zinc-400 mt-0.5">
-                    <Clock className="w-3 h-3" />
-                    <span>Uploaded {resumes[0].created_at ? new Date(resumes[0].created_at).toLocaleDateString() : 'date unavailable'}</span>
-                  </div>
-                </div>
 
-                <div className="px-3 py-1.5 rounded bg-[#16181E] border border-[#262830] text-center">
-                  <span className="text-[10px] font-mono text-zinc-400 block">SCORE</span>
-                  <span className="text-base font-bold text-white font-mono tabular-data">
-                    {latestScore ?? '—'}/100
-                  </span>
+            {!latestResume ? (
+              <div className="py-8 text-center space-y-4">
+                <div className="w-11 h-11 rounded-xl bg-[#F4F2EE] border border-[#E6E3DC] flex items-center justify-center mx-auto text-[#4338CA]">
+                  <Upload className="w-5 h-5" aria-hidden="true" />
                 </div>
+                <div className="space-y-1 max-w-md mx-auto">
+                  <h3 className="text-sm font-semibold text-[#14151A]">No résumé uploaded yet</h3>
+                  <p className="text-xs text-[#4B4E57] leading-relaxed">
+                    Start by uploading a PDF or DOCX résumé to see your section breakdown, top improvement priorities, and rewritten bullet suggestions.
+                  </p>
+                </div>
+                <Link to="/upload" className={BUTTON_PRIMARY}>
+                  <Upload className="w-4 h-4" aria-hidden="true" />
+                  <span>Upload Your First Résumé</span>
+                </Link>
               </div>
+            ) : (
+              <div className="space-y-5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl bg-[#FAF9F6] border border-[#E6E3DC]">
+                  <div className="min-w-0 space-y-1">
+                    <div className="text-sm font-semibold text-[#14151A] truncate">
+                      {latestResume.original_name || latestResume.filename}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3 text-xs text-[#666973]">
+                      <span className="inline-flex items-center gap-1">
+                        <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                        {latestResume.created_at
+                          ? new Date(latestResume.created_at).toLocaleDateString()
+                          : 'Date unavailable'}
+                      </span>
+                      {typeof latestResume.file_size === 'number' && (
+                        <span className="tabular-data">{formatFileSize(latestResume.file_size)}</span>
+                      )}
+                      <Badge
+                        tone={
+                          latestResume.status === 'processed'
+                            ? 'success'
+                            : latestResume.status === 'error'
+                              ? 'danger'
+                              : 'indigo'
+                        }
+                      >
+                        {latestResume.status}
+                      </Badge>
+                    </div>
+                  </div>
 
-              {/* 4 Dimension Bars */}
-              {latestAnalysis && (
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                  {[
-                    { label: 'Formatting', score: latestAnalysis.formatting_score ?? 85 },
-                    { label: 'Impact', score: latestAnalysis.impact_score ?? 70 },
-                    { label: 'Experience', score: latestAnalysis.experience_score ?? 80 },
-                    { label: 'Skills', score: latestAnalysis.skills_score ?? 75 }
-                  ].map((dim) => (
-                    <div key={dim.label} className="p-2.5 rounded bg-[#0E0F12] border border-[#202227] space-y-1">
-                      <div className="flex items-center justify-between text-[11px]">
-                        <span className="text-zinc-400">{dim.label}</span>
-                        <span className="font-mono text-white tabular-data font-semibold">{dim.score}%</span>
-                      </div>
-                      <div className="w-full h-1 bg-[#1C1E24] rounded-full overflow-hidden">
-                        <div className="h-full bg-zinc-300 rounded-full" style={{ width: `${dim.score}%` }} />
+                  {latestScore !== null && (
+                    <div className="px-3.5 py-2 rounded-lg bg-white border border-[#E6E3DC] shrink-0 self-start sm:self-auto">
+                      <div className="text-[11px] text-[#666973]">Score</div>
+                      <div className="text-lg font-semibold text-[#14151A] tabular-data">
+                        {latestScore}/100
                       </div>
                     </div>
-                  ))}
+                  )}
                 </div>
-              )}
 
-              {/* Top Issues */}
-              {latestAnalysis?.issues && latestAnalysis.issues.length > 0 && (
-                <div className="space-y-2 pt-1">
-                  <div className="text-[11px] font-mono text-zinc-400">
-                    Flagged Opportunities ({latestAnalysis.issues.length})
+                {sectionEntries.length > 0 && (
+                  <div className="space-y-2.5">
+                    <div className="text-xs font-medium text-[#666973]">Section breakdown</div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                      {sectionEntries.map(([key, score]) => {
+                        const clamped = Math.max(0, Math.min(100, Math.round(score)))
+                        return (
+                          <div key={key} className="p-3 rounded-lg bg-[#FAF9F6] border border-[#E6E3DC] space-y-1.5">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="font-medium text-[#14151A]">
+                                {SECTION_LABELS[key] || key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())}
+                              </span>
+                              <span className="font-semibold text-[#14151A] tabular-data">{clamped}%</span>
+                            </div>
+                            <div className="w-full h-1.5 bg-[#E6E3DC] rounded-full overflow-hidden">
+                              <div className="h-full bg-[#4338CA] rounded-full" style={{ width: `${clamped}%` }} />
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
                   </div>
-                  <div className="space-y-1.5">
-                    {latestAnalysis.issues.slice(0, 2).map((issue: any, idx: number) => (
-                      <div key={idx} className="p-2.5 rounded bg-[#0E0F12] border border-[#202227] flex items-start gap-2.5 text-xs">
-                        <AlertTriangle className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${issue.severity === 'high' ? 'text-rose-400' : 'text-amber-400'}`} />
-                        <div>
-                          <span className="font-medium text-zinc-200">{issue.category}: </span>
-                          <span className="text-zinc-400">{issue.description || issue.recommendation}</span>
+                )}
+
+                {latestAnalysis && latestAnalysis.issues.length > 0 && (
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-medium text-[#666973]">
+                        Priority improvements ({latestAnalysis.issues.length})
+                      </span>
+                      <Link
+                        to={`/analysis/${latestResume.id}`}
+                        className="text-xs font-medium text-[#4338CA] hover:underline"
+                      >
+                        Review all fixes →
+                      </Link>
+                    </div>
+                    <div className="space-y-2">
+                      {latestAnalysis.issues.slice(0, 3).map((issue, idx) => (
+                        <div
+                          key={idx}
+                          className="p-3.5 rounded-lg bg-[#FAF9F6] border border-[#E6E3DC] flex items-start gap-2.5 text-xs"
+                        >
+                          <AlertTriangle
+                            className={`w-4 h-4 shrink-0 mt-0.5 ${
+                              issue.severity === 'high' ? 'text-[#B91C1C]' : 'text-[#B45309]'
+                            }`}
+                            aria-hidden="true"
+                          />
+                          <div className="space-y-0.5 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-semibold text-[#14151A] capitalize">
+                                {issue.category.replace(/_/g, ' ')}
+                              </span>
+                              <Badge tone={issue.severity === 'high' ? 'danger' : 'warning'}>
+                                {issue.severity}
+                              </Badge>
+                            </div>
+                            <p className="text-[#4B4E57] leading-relaxed">
+                              {issue.recommendation || issue.description}
+                            </p>
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      ))}
+                    </div>
                   </div>
-                </div>
-              )}
-            </div>
+                )}
+              </div>
+            )}
+          </Card>
+
+          {resumes.length > 1 && (
+            <Card className="p-5 sm:p-6 space-y-3">
+              <div className="flex items-center justify-between pb-3 border-b border-[#E6E3DC]">
+                <h2 className="text-sm font-semibold text-[#14151A]">Recent Uploads</h2>
+                <Link to="/upload" className="text-xs font-medium text-[#4338CA] hover:underline">
+                  Upload new
+                </Link>
+              </div>
+              <div className="divide-y divide-[#E6E3DC]">
+                {resumes.slice(0, 4).map((item) => (
+                  <div key={item.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
+                    <div className="min-w-0">
+                      <div className="font-medium text-[#14151A] truncate">
+                        {item.original_name || item.filename}
+                      </div>
+                      <div className="text-[#666973]">
+                        {new Date(item.created_at).toLocaleDateString()} · {item.status}
+                      </div>
+                    </div>
+                    {item.status === 'processed' && (
+                      <Link
+                        to={`/analysis/${item.id}`}
+                        className="text-xs font-medium text-[#4338CA] hover:underline shrink-0"
+                      >
+                        Open Report
+                      </Link>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </Card>
           )}
         </div>
 
-        {/* Right: Quick Checklist */}
-        <div className="lg:col-span-4 space-y-4">
-          <h2 className="text-sm font-semibold text-white flex items-center gap-2">
-            <Target className="w-4 h-4 text-zinc-400" />
-            <span>Next Steps</span>
-          </h2>
-
-          <div className="surface-panel p-4 space-y-2">
-            {[
-              {
-                done: Boolean(profile?.full_name && profile?.target_role),
-                title: 'Set Target Role',
-                link: '/profile'
-              },
-              {
-                done: resumes.length > 0,
-                title: 'Upload Latest Resume',
-                link: '/upload'
-              },
-              {
-                done: Boolean(careerRecs?.missing_skills && careerRecs.missing_skills.length > 0),
-                title: 'Review Missing Skills',
-                link: '/career'
-              },
-              {
-                done: conversationCount > 0,
-                title: 'Practice Interview Questions',
-                link: '/chat'
-              }
-            ].map((step, idx) => (
-              <Link
-                key={idx}
-                to={step.link}
-                className={`p-2.5 rounded-md border flex items-center gap-2.5 transition block ${
-                  step.done ? 'bg-[#0E0F12] border-[#1C1E23] text-zinc-500' : 'bg-[#16181E] border-[#262830] text-zinc-200 hover:text-white'
-                }`}
-              >
-                {step.done ? (
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                ) : (
-                  <div className="w-3.5 h-3.5 rounded-full border border-zinc-500 shrink-0" />
-                )}
-                <span className={`text-xs ${step.done ? 'line-through' : 'font-medium'}`}>{step.title}</span>
+        {/* Right: Role Match + Guided Checklist */}
+        <div className="lg:col-span-4 space-y-6">
+          <Card className="p-5 space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-[#E6E3DC]">
+              <h2 className="text-sm font-semibold text-[#14151A] flex items-center gap-2">
+                <Compass className="w-4 h-4 text-[#4338CA]" aria-hidden="true" />
+                <span>Recommended Role Focus</span>
+              </h2>
+              <Link to="/career" className="text-xs font-medium text-[#4338CA] hover:underline">
+                View all
               </Link>
-            ))}
-          </div>
+            </div>
 
-          {/* Quick Track Pill */}
-          <div className="surface-panel p-4 space-y-1.5">
-            <div className="flex items-center justify-between text-[11px] font-mono text-zinc-400">
-              <span>TARGET ROLE</span>
-              <Link to="/career" className="text-zinc-300 hover:underline">Skills →</Link>
-            </div>
-            <div className="text-xs font-semibold text-white">
-              {careerRecs?.target_role || profile?.target_role || 'Not set'}
-            </div>
-            {careerRecs?.missing_skills && careerRecs.missing_skills.length > 0 && (
-              <div className="text-[11px] text-zinc-400">
-                {careerRecs.missing_skills.length} skills to acquire.
+            {careerRecs ? (
+              <div className="space-y-3">
+                <div className="flex items-baseline justify-between gap-2">
+                  <div className="text-sm font-semibold text-[#14151A] break-words">
+                    {careerRecs.target_role || profile?.target_role || 'Software Engineer'}
+                  </div>
+                  <Badge tone={roleFitPct && roleFitPct > 0 ? 'indigo' : 'neutral'} className="tabular-data shrink-0">
+                    {roleFitPct !== null ? `${roleFitPct}% fit` : '—'}
+                  </Badge>
+                </div>
+
+                {technicalSkillsCount === 0 ? (
+                  <p className="text-xs text-[#4B4E57] leading-relaxed">
+                    Add your skills in Profile to calculate a personalized role match score instead of a 0% baseline.
+                  </p>
+                ) : careerRecs.missing_skills && careerRecs.missing_skills.length > 0 ? (
+                  <div className="space-y-2">
+                    <div className="text-xs text-[#666973]">Top skills to close next:</div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {careerRecs.missing_skills.slice(0, 5).map((skill) => (
+                        <Badge key={skill} tone="warning">
+                          {skill}
+                        </Badge>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-xs text-[#166534]">
+                    All core skills for this track are present in your profile.
+                  </p>
+                )}
               </div>
+            ) : (
+              <p className="text-xs text-[#4B4E57]">
+                Visit Roles & Skills to compare your profile against engineering benchmarks.
+              </p>
             )}
-          </div>
+          </Card>
+
+          <Card className="p-5 space-y-3">
+            <h2 className="text-sm font-semibold text-[#14151A] flex items-center gap-2 pb-3 border-b border-[#E6E3DC]">
+              <Target className="w-4 h-4 text-[#4338CA]" aria-hidden="true" />
+              <span>Workspace Checklist</span>
+            </h2>
+
+            <div className="space-y-2">
+              {[
+                {
+                  done: Boolean(profile?.full_name && profile?.target_role && technicalSkillsCount > 0),
+                  title: 'Complete profile & skills',
+                  link: '/profile',
+                  icon: UserCheck
+                },
+                {
+                  done: Boolean(latestResume && latestResume.status === 'processed'),
+                  title: 'Audit your latest résumé',
+                  link: latestResume?.status === 'processed' ? `/analysis/${latestResume.id}` : '/upload',
+                  icon: FileText
+                },
+                {
+                  done: Boolean(careerRecs?.target_role && technicalSkillsCount > 0),
+                  title: 'Review target role gaps',
+                  link: '/career',
+                  icon: Compass
+                },
+                {
+                  done: conversationCount > 0,
+                  title: 'Practice with Career Advisor',
+                  link: '/chat',
+                  icon: MessageSquare
+                }
+              ].map((step) => (
+                <Link
+                  key={step.title}
+                  to={step.link}
+                  className={`p-3 rounded-lg border flex items-center justify-between gap-2.5 transition-colors ${
+                    step.done
+                      ? 'bg-[#FAF9F6] border-[#E6E3DC] text-[#666973]'
+                      : 'bg-white border-[#D6D2C9] text-[#14151A] hover:border-[#4338CA]'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    {step.done ? (
+                      <CheckCircle2 className="w-4 h-4 text-[#166534] shrink-0" aria-hidden="true" />
+                    ) : (
+                      <span className="w-4 h-4 rounded-full border-2 border-[#B9B4A9] shrink-0" aria-hidden="true" />
+                    )}
+                    <span className={`text-xs truncate ${step.done ? 'line-through' : 'font-medium'}`}>
+                      {step.title}
+                    </span>
+                  </span>
+                  <ArrowRight className="w-3.5 h-3.5 text-[#666973] shrink-0" aria-hidden="true" />
+                </Link>
+              ))}
+            </div>
+          </Card>
         </div>
       </div>
     </div>
-  </div>
   )
 }
