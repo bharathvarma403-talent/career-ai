@@ -130,7 +130,10 @@ Manual checkpoint (only after configuring fresh credentials locally):
 4. For real Google/Gemini checks, use a separate development backend with a disposable
    local database and fresh locally configured provider credentials. Allow the frontend
    origin in Google Console. Click Continue with Google; verify dashboard navigation
-   and subject-linked account reuse. Email collisions must request password sign-in.
+   and subject-linked account reuse. A verified Gmail or Google Workspace identity can
+   open its existing CareerAI profile directly. An external mailbox can link Google
+   from the matching signed-in profile. When a mailbox owner claims an unverified
+   registration, they can set a new email sign-in password in their profile.
 5. Send `POST /api/auth/google` with JSON `{"credential":"forged-token"}` using
    PowerShell `Invoke-WebRequest` and expect 401 without an access token. Missing
    Google configuration instead returns 503.

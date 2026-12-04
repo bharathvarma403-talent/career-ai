@@ -13,9 +13,8 @@ class TokenData(BaseModel):
     email: Optional[str] = None
 
 
-class UserRegister(BaseModel):
-    email: EmailStr
-    password: str = Field(min_length=6, max_length=128)
+class PasswordSetup(BaseModel):
+    password: str = Field(min_length=6, max_length=128, repr=False)
 
     @field_validator("password")
     @classmethod
@@ -23,6 +22,10 @@ class UserRegister(BaseModel):
         if len(value.encode("utf-8")) > 72:
             raise ValueError("Password must not exceed 72 UTF-8 bytes")
         return value
+
+
+class UserRegister(PasswordSetup):
+    email: EmailStr
 
 
 class UserLogin(BaseModel):
@@ -33,7 +36,6 @@ class UserLogin(BaseModel):
 class GoogleAuthRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     credential: str = Field(min_length=1, max_length=16384, repr=False)
-    password: Optional[str] = Field(default=None, min_length=1, max_length=128, repr=False)
 
 
 class UserLoginResponse(BaseModel):

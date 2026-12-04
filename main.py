@@ -40,7 +40,7 @@ from backend.models import (
     ChatConversation, ChatMessage
 )
 from backend.schemas import (
-    UserRegister, UserLogin, GoogleAuthRequest, UserLoginResponse, UserProfileCreate,
+    UserRegister, UserLogin, GoogleAuthRequest, PasswordSetup, UserLoginResponse, UserProfileCreate,
     UserProfileUpdate, UserProfileResponse, ResumeUpload,
     ResumeResponse, ResumeAnalysisResponse, SkillBase,
     SkillCreate, SkillResponse, UserSkillBase, UserSkillCreate,
@@ -77,8 +77,11 @@ async def database_unavailable(request: Request, exc: OperationalError):
 
 @app.exception_handler(RequestValidationError)
 async def invalid_auth_input(request: Request, exc: RequestValidationError):
-    if request.url.path == "/api/auth/google":
-        return JSONResponse(status_code=401, content={"detail": "A valid Google ID token is required"})
+    if request.url.path in ("/api/auth/google", "/api/auth/google/link"):
+        status = 403 if request.url.path.endswith("/link") else 401
+        return JSONResponse(status_code=status, content={"detail": "A valid Google ID token is required"})
+    if request.url.path == "/api/auth/password":
+        return JSONResponse(status_code=422, content={"detail": "Choose a password of at least 6 characters and at most 72 UTF-8 bytes."})
     return await request_validation_exception_handler(request, exc)
 
 # CORS configuration
@@ -104,6 +107,11 @@ def get_db():
 
 # --- Authentication Helpers ---
 
+# The prefix records that the unverified password identity was claimed by its
+# mailbox owner. Keep requiring post-link sessions even after password setup.
+PASSWORD_PENDING = "google-claimed:pending:"
+PASSWORD_ENABLED = "google-claimed:enabled:"
+
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     """Verify a password against its bcrypt hash."""
     try:
@@ -120,7 +128,9 @@ def authenticate_user(email: str, password: str, db: Session) -> Optional[User]:
     user = db.query(User).filter(User.email == email).first()
     if not user:
         return None
-    if verify_password(password, user.hashed_password):
+    if user.hashed_password.startswith(PASSWORD_PENDING):
+        return None
+    if verify_password(password, user.hashed_password.removeprefix(PASSWORD_ENABLED)):
         return user
     return None
 
@@ -129,7 +139,9 @@ def create_access_token(subject: str = None, expires_minutes: int = ACCESS_TOKEN
     sub_val = str(kwargs.get("sub", subject))
     now = datetime.now(timezone.utc)
     expire = now + timedelta(minutes=expires_minutes)
-    to_encode = {"exp": expire, "sub": sub_val}
+    to_encode = {"exp": expire, "iat": now, "sub": sub_val}
+    if kwargs.get("google_sub"):
+        to_encode["google_sub"] = kwargs["google_sub"]
     encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
     return encoded_jwt
 
@@ -185,6 +197,9 @@ def get_current_user(token: Optional[str] = Depends(oauth2_scheme), db: Session 
             status_code=status_codes.HTTP_400_BAD_REQUEST,
             detail="Inactive user account"
         )
+    if user.hashed_password.startswith((PASSWORD_PENDING, PASSWORD_ENABLED)):
+        if not user.google_sub or payload.get("google_sub") != user.google_sub:
+            raise HTTPException(401, "Please sign in again.")
     return user
 
 
@@ -244,7 +259,7 @@ def login(user_data: UserLogin, db: Session = Depends(get_db)):
             detail="Incorrect email or password"
         )
     
-    access_token = create_access_token(subject=str(user.id))
+    access_token = create_access_token(subject=str(user.id), google_sub=user.google_sub)
     
     return UserLoginResponse(
         access_token=access_token,
@@ -255,11 +270,21 @@ def login(user_data: UserLogin, db: Session = Depends(get_db)):
 
 @app.post("/api/auth/google", response_model=UserLoginResponse)
 def google_auth(auth_data: GoogleAuthRequest, db: Session = Depends(get_db)):
-    """Require proof of both identities before linking an existing password account."""
+    return sign_in_with_google(auth_data, db)
+
+
+@app.post("/api/auth/google/link", response_model=UserLoginResponse)
+def link_google(auth_data: GoogleAuthRequest, current_user: User = Depends(get_current_user),
+                db: Session = Depends(get_db)):
+    return sign_in_with_google(auth_data, db, link_user_id=current_user.id)
+
+
+def sign_in_with_google(auth_data: GoogleAuthRequest, db: Session, link_user_id: Optional[int] = None):
     try:
         identity = verify_google_identity(auth_data.credential, GOOGLE_CLIENT_ID)
     except InvalidGoogleIdentity:
-        raise HTTPException(status_code=401, detail="Invalid Google ID token") from None
+        raise HTTPException(status_code=403 if link_user_id is not None else 401,
+                            detail="Invalid Google ID token") from None
     except GoogleIdentityUnavailable:
         raise HTTPException(status_code=503, detail="Google sign-in is unavailable. Please retry.") from None
     except Exception:
@@ -268,11 +293,16 @@ def google_auth(auth_data: GoogleAuthRequest, db: Session = Depends(get_db)):
     email = identity["email"].lower()
     subject = identity["sub"]
     user = db.query(User).filter(User.google_sub == subject).first()
+    if user and link_user_id is not None and user.id != link_user_id:
+        raise HTTPException(403, "This Google account is linked to a different CareerAI account.")
     if not user:
         # Serialize first-time links so two Google identities cannot replace each other.
-        matches = db.query(User).filter(func.lower(User.email) == email).with_for_update().limit(2).all()
+        matches = (db.query(User).filter(func.lower(User.email) == email)
+                   .with_for_update().populate_existing().limit(2).all())
         if len(matches) > 1:
-            raise HTTPException(403, "Multiple accounts match this email. Sign in with your CareerAI password.")
+            raise HTTPException(403, "Multiple CareerAI accounts match this address. Contact support to resolve the duplicate.")
+        if link_user_id is not None and (not matches or matches[0].id != link_user_id):
+            raise HTTPException(403, "Choose the Google account matching your CareerAI email.")
         if matches:
             user = matches[0]
             if not user.is_active:
@@ -280,15 +310,19 @@ def google_auth(auth_data: GoogleAuthRequest, db: Session = Depends(get_db)):
             if user.google_sub and user.google_sub != subject:
                 raise HTTPException(403, "This account is already linked to another Google identity.")
             if not user.google_sub:
-                if auth_data.password is None:
-                    raise HTTPException(409, "Confirm your CareerAI password once to link Google.")
-                if not verify_password(auth_data.password, user.hashed_password):
-                    raise HTTPException(401, "Incorrect CareerAI password. Please try again.")
+                # Google vouches for current Gmail and hosted Workspace mailboxes.
+                # Other Google accounts may have verified an external address long ago.
+                hosted_domain = identity.get("hd")
+                authoritative = email.endswith("@gmail.com") or (
+                    isinstance(hosted_domain, str) and bool(hosted_domain.strip())
+                )
+                if not authoritative and link_user_id is None:
+                    raise HTTPException(403, "Connect this Google account from your signed-in CareerAI profile first.")
+                if not user.email_verified:
+                    user.hashed_password = PASSWORD_PENDING + user.hashed_password
                 user.google_sub = subject
                 user.email_verified = True
         else:
-            if auth_data.password is not None:
-                raise HTTPException(403, "The account changed. Please start Google sign-in again.")
             user = User(email=email, hashed_password=hash_password(secrets.token_urlsafe(32)),
                         google_sub=subject, email_verified=True)
             user.profile = UserProfile(full_name=identity.get("name") or email.split("@")[0].title())
@@ -298,12 +332,12 @@ def google_auth(auth_data: GoogleAuthRequest, db: Session = Depends(get_db)):
         except IntegrityError:
             db.rollback()
             user = db.query(User).filter(User.google_sub == subject).first()
-            if not user:
+            if not user or (link_user_id is not None and user.id != link_user_id):
                 raise HTTPException(403, "The account changed. Please start Google sign-in again.") from None
 
     if not user.is_active:
         raise HTTPException(status_code=403, detail="Inactive user account")
-    access_token = create_access_token(subject=str(user.id))
+    access_token = create_access_token(subject=str(user.id), google_sub=subject)
 
     return UserLoginResponse(
         access_token=access_token,
@@ -311,6 +345,29 @@ def google_auth(auth_data: GoogleAuthRequest, db: Session = Depends(get_db)):
         user_id=user.id,
         email=user.email
     )
+
+@app.get("/api/auth/sign-in-methods")
+def sign_in_methods(current_user: User = Depends(get_current_user)):
+    return {"google_linked": bool(current_user.google_sub),
+            "password_setup_available": current_user.hashed_password.startswith(PASSWORD_PENDING)}
+
+
+@app.post("/api/auth/password", status_code=204)
+def enable_password(data: PasswordSetup, current_user: User = Depends(get_current_user),
+                    db: Session = Depends(get_db), token: str = Depends(oauth2_scheme)):
+    claims = decode_token(token)
+    if not claims or claims.get("iat", 0) < datetime.now(timezone.utc).timestamp() - 600:
+        raise HTTPException(403, "Sign in with Google again to set your password.")
+    user = db.query(User).filter(User.id == current_user.id).with_for_update().populate_existing().one()
+    if (not user.is_active or not user.google_sub or claims.get("google_sub") != user.google_sub
+            or not user.hashed_password.startswith(PASSWORD_PENDING)):
+        raise HTTPException(403, "Password setup is unavailable for this session.")
+    if verify_password(data.password, user.hashed_password.removeprefix(PASSWORD_PENDING)):
+        raise HTTPException(400, "Choose a different password from your old one.")
+    user.hashed_password = PASSWORD_ENABLED + hash_password(data.password)
+    db.commit()
+    return Response(status_code=204)
+
 
 @app.get("/api/auth/me", response_model=UserProfileResponse)
 def me(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):

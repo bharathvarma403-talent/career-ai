@@ -11,6 +11,7 @@ import {
   Loader2
 } from 'lucide-react'
 import { apiRequest, errorMessage } from '../lib/api'
+import SignInMethods from '../components/SignInMethods'
 
 import { profileForm, profilePayload } from '../lib/profile'
 import type { ProfileForm as ProfileState, ProfileResponse } from '../lib/profile'
@@ -47,10 +48,11 @@ export default function UserProfile() {
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false)
 
   const token = localStorage.getItem('token')
+  const account = localStorage.getItem('user_id') || (token ? 'signed-in' : null)
 
   useEffect(() => {
     async function loadProfile() {
-      if (!token) {
+      if (!account) {
         setLoading(false)
         return
       }
@@ -66,7 +68,7 @@ export default function UserProfile() {
     }
 
     loadProfile()
-  }, [token])
+  }, [account])
 
   const handleChange = (field: keyof ProfileState, value: string | string[]) => {
     setProfile((prev) => ({ ...prev, [field]: value }))
@@ -391,6 +393,7 @@ export default function UserProfile() {
           </button>
         </div>
       </form>
+      {account && <SignInMethods key={account} />}
     </div>
   </div>
   )

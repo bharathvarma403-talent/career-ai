@@ -87,6 +87,11 @@ class BackendHTTPAudit(unittest.TestCase):
     def google_response(self, **claims):
         return patch("google.oauth2.id_token.verify_oauth2_token", return_value=claims)
 
+    def google_sign_in(self, email, subject, **claims):
+        with self.google_response(email=email, sub=subject, email_verified=True, aud=main.GOOGLE_CLIENT_ID,
+                                  iss="accounts.google.com", exp=time.time() + 300, **claims):
+            return self.client.post("/api/auth/google", json={"credential": "test-google-token"})
+
     def test_health_and_openapi(self):
         self.assertEqual(self.client.get("/api/health").status_code, 200)
         response = self.client.get("/openapi.json")
@@ -163,24 +168,17 @@ class BackendHTTPAudit(unittest.TestCase):
             response = self.client.post("/api/auth/google", json={"credential": "mock-unverified-email-token"})
         self.assertIn(response.status_code, (400, 401, 403), response.text)
 
-    def test_google_subject_identity_and_existing_email_never_auto_link(self):
-        claims = dict(email=self.user.email, email_verified=True, aud=main.GOOGLE_CLIENT_ID,
-                      iss="accounts.google.com", sub="subject-" + uuid.uuid4().hex, exp=time.time() + 300)
-        with self.google_response(**claims):
-            rejected = self.client.post("/api/auth/google", json={"credential": "test-token"})
-        self.assertEqual(rejected.status_code, 409)
-        self.assertIn("password", rejected.json()["detail"].lower())
-        self.assertNotIn("access_token", rejected.json())
-        claims["email"] = "google-" + uuid.uuid4().hex + "@example.com"
-        with self.google_response(**claims):
-            registered = self.client.post("/api/auth/google", json={"credential": "test-token"})
-            repeated = self.client.post("/api/auth/google", json={"credential": "test-token"})
-        self.assertEqual(registered.status_code, 200)
-        self.assertEqual(repeated.status_code, 200)
-        self.assertEqual(registered.json()["user_id"], repeated.json()["user_id"])
+    def test_google_subject_survives_provider_email_change(self):
+        subject = uuid.uuid4().hex
+        registered = self.google_sign_in(f"{subject}@gmail.com", subject)
+        self.assertEqual(registered.status_code, 200, registered.text)
+        # A later token from the same identity may present a new email.
+        repeated = self.google_sign_in(f"new-{subject}@example.com", subject)
+        self.assertEqual(repeated.status_code, 200, repeated.text)
+        self.assertEqual(repeated.json()["user_id"], registered.json()["user_id"])
         with SessionLocal() as db:
             user = db.get(User, registered.json()["user_id"])
-            self.assertEqual(user.google_sub, claims["sub"])
+            self.assertEqual(user.google_sub, subject)
             self.assertTrue(user.email_verified)
 
     def test_google_missing_client_configuration_fails_closed(self):
@@ -190,43 +188,111 @@ class BackendHTTPAudit(unittest.TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertNotIn("access_token", response.json())
 
-    def test_link_existing_account_requires_password_once_and_preserves_profile(self):
-        claims = dict(email=self.user.email.upper(), email_verified=True, aud=main.GOOGLE_CLIENT_ID,
-                      iss="accounts.google.com", sub=uuid.uuid4().hex, exp=time.time() + 300)
-        self.profile(full_name="Original profile")
+    def test_google_links_authoritative_mailboxes_without_password_and_preserves_profile(self):
+        for domain, claims in [("gmail.com", {}), ("example.com", {"hd": "example.com"})]:
+            with self.subTest(domain=domain):
+                subject = uuid.uuid4().hex
+                email = f"CareerAI{subject}@{domain}"
+                credentials = {"email": email, "password": self.password}
+                registered = self.client.post("/api/auth/register", json=credentials)
+                self.assertEqual(registered.status_code, 200, registered.text)
+                user_id = registered.json()["user_id"]
+                old_session = {"Authorization": "Bearer " + registered.json()["access_token"]}
+                saved = self.client.put("/api/profile", headers=old_session, json={"full_name": "Original profile"})
+                self.assertEqual(saved.status_code, 200, saved.text)
+
+                linked = self.google_sign_in(email.lower(), subject, **claims)
+                self.assertEqual(linked.status_code, 200, linked.text)
+                self.assertEqual(linked.json()["user_id"], user_id)
+                google_session = {"Authorization": "Bearer " + linked.json()["access_token"]}
+                profile = self.client.get("/api/profile", headers=google_session)
+                self.assertEqual(profile.status_code, 200, profile.text)
+                self.assertEqual(profile.json()["full_name"], "Original profile")
+                self.assertEqual(self.google_sign_in(email.lower(), subject, **claims).json()["user_id"], user_id)
+
+                # The earlier registrant never proved control of this mailbox.
+                self.assertEqual(self.client.post("/api/auth/login", json=credentials).status_code, 401)
+                self.assertEqual(self.client.get("/api/profile", headers=old_session).status_code, 401)
+                self.assertEqual(self.client.get("/api/resumes", headers=old_session).status_code, 401)
+                with SessionLocal() as db:
+                    user = db.get(User, user_id)
+                    self.assertEqual(user.google_sub, subject)
+                    self.assertTrue(user.email_verified)
+
+    def test_google_verified_external_mailbox_alone_cannot_link_existing_account(self):
+        response = self.google_sign_in(self.user.email, uuid.uuid4().hex)
+        self.assertIn(response.status_code, (403, 409))
+        self.assertNotIn("access_token", response.json())
+        with SessionLocal() as db:
+            self.assertIsNone(db.get(User, self.user.id).google_sub)
+
+    def test_external_account_link_and_optional_password_setup(self):
+        claims = dict(email=self.user.email, sub=uuid.uuid4().hex, email_verified=True,
+                      aud=main.GOOGLE_CLIENT_ID, iss="accounts.google.com", exp=time.time() + 300)
+        link_path = "/api/auth/google/link"
+        body = {"credential": "verified-test-token"}
         with self.google_response(**claims):
-            def login(**fields):
-                return self.client.post("/api/auth/google", json={"credential": "verified-test-token", **fields})
-            self.assertEqual(login().status_code, 409)
-            self.assertEqual(login(password="incorrect-password").status_code, 401)
-            self.assertEqual(login().status_code, 409)
-            linked = login(password=self.password)
+            self.assertEqual(self.client.post(link_path, json=body).status_code, 401)
+            mismatch = self.client.post(link_path, json=body, headers=self.other_headers)
+            self.assertEqual(mismatch.status_code, 403)
+            linked = self.client.post(link_path, json=body, headers=self.headers)
             self.assertEqual(linked.status_code, 200, linked.text)
             self.assertEqual(linked.json()["user_id"], self.user.id)
-            repeat = login()
-            self.assertEqual(repeat.status_code, 200)
-            self.assertEqual(repeat.json()["user_id"], self.user.id)
-            profile = self.client.get("/api/profile", headers={"Authorization": "Bearer " + repeat.json()["access_token"]})
-            self.assertEqual(profile.json()["full_name"], "Original profile")
-        with self.google_response(**{**claims, "sub": uuid.uuid4().hex}):
-            conflict = self.client.post("/api/auth/google", json={"credential":"another-subject", "password":self.password})
-            self.assertEqual(conflict.status_code, 403)
-        with SessionLocal() as db:
-            row = db.get(User, self.user.id)
-            self.assertEqual(row.google_sub, claims["sub"])
-            self.assertEqual(row.hashed_password, self.password_hash)
-            self.assertTrue(row.email_verified)
+            self.assertEqual(self.client.post("/api/auth/google", json=body).status_code, 200)
+        headers = {"Authorization": "Bearer " + linked.json()["access_token"]}
+        path = "/api/auth/password"
+        self.assertTrue(self.client.get("/api/auth/sign-in-methods", headers=headers).json()["password_setup_available"])
+        self.assertEqual(self.client.post(path, json={"password": self.password}, headers=headers).status_code, 400)
+        new_password = {"password": "New-CareerAI-password"}
+        self.assertEqual(self.client.post(path, json=new_password, headers=self.headers).status_code, 401)
+        self.assertEqual(self.client.post(path, json=new_password, headers=headers).status_code, 204)
+        self.assertEqual(self.client.post(path, json=new_password, headers=headers).status_code, 403)
+        logged_in = self.client.post("/api/auth/login", json={"email":self.user.email, **new_password})
+        self.assertEqual(logged_in.status_code, 200)
+        self.assertEqual(logged_in.json()["user_id"], self.user.id)
+        password_session = {"Authorization": "Bearer " + logged_in.json()["access_token"]}
+        self.assertEqual(self.client.get("/api/profile", headers=password_session).status_code, 200)
+        self.assertEqual(self.client.get("/api/profile", headers=self.headers).status_code, 401)
 
-    def test_inactive_account_cannot_link_google_even_with_password(self):
+    def test_inactive_account_cannot_link_google(self):
+        email = f"{uuid.uuid4().hex}@gmail.com"
         with SessionLocal() as db:
-            db.get(User, self.user.id).is_active = False
+            user = db.get(User, self.user.id)
+            user.email = email
+            user.is_active = False
             db.commit()
-        with self.google_response(email=self.user.email, email_verified=True, aud=main.GOOGLE_CLIENT_ID,
-                                  iss="accounts.google.com", sub=uuid.uuid4().hex, exp=time.time() + 300):
-            response = self.client.post("/api/auth/google", json={"credential":"valid-token", "password":self.password})
+        response = self.google_sign_in(email, uuid.uuid4().hex)
         self.assertEqual(response.status_code, 403)
         with SessionLocal() as db:
             self.assertIsNone(db.get(User, self.user.id).google_sub)
+
+    def test_google_cannot_replace_previously_linked_subject(self):
+        saved_subject = uuid.uuid4().hex
+        email = f"{saved_subject}@gmail.com"
+        with SessionLocal() as db:
+            user = db.get(User, self.user.id)
+            user.email = email
+            user.google_sub = saved_subject
+            user.email_verified = True
+            db.commit()
+        response = self.google_sign_in(email, uuid.uuid4().hex)
+        self.assertIn(response.status_code, (403, 409))
+        self.assertNotIn("access_token", response.json())
+        with SessionLocal() as db:
+            self.assertEqual(db.get(User, self.user.id).google_sub, saved_subject)
+
+    def test_google_cannot_choose_between_legacy_case_collisions(self):
+        email = f"Legacy{uuid.uuid4().hex}@gmail.com"
+        with SessionLocal() as db:
+            db.get(User, self.user.id).email = email
+            db.get(User, self.other.id).email = email.lower()
+            db.commit()
+        response = self.google_sign_in(email, uuid.uuid4().hex)
+        self.assertIn(response.status_code, (403, 409))
+        self.assertNotIn("access_token", response.json())
+        with SessionLocal() as db:
+            self.assertIsNone(db.get(User, self.user.id).google_sub)
+            self.assertIsNone(db.get(User, self.other.id).google_sub)
 
     def test_profile_roundtrip_and_user_isolation(self):
         response = self.profile(full_name="Audit Candidate", technical_skills=["Python", "SQL"], degree="BSc", career_goals="Build systems")
