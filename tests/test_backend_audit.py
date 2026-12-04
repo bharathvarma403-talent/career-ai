@@ -190,6 +190,44 @@ class BackendHTTPAudit(unittest.TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertNotIn("access_token", response.json())
 
+    def test_link_existing_account_requires_password_once_and_preserves_profile(self):
+        claims = dict(email=self.user.email.upper(), email_verified=True, aud=main.GOOGLE_CLIENT_ID,
+                      iss="accounts.google.com", sub=uuid.uuid4().hex, exp=time.time() + 300)
+        self.profile(full_name="Original profile")
+        with self.google_response(**claims):
+            def login(**fields):
+                return self.client.post("/api/auth/google", json={"credential": "verified-test-token", **fields})
+            self.assertEqual(login().status_code, 409)
+            self.assertEqual(login(password="incorrect-password").status_code, 401)
+            self.assertEqual(login().status_code, 409)
+            linked = login(password=self.password)
+            self.assertEqual(linked.status_code, 200, linked.text)
+            self.assertEqual(linked.json()["user_id"], self.user.id)
+            repeat = login()
+            self.assertEqual(repeat.status_code, 200)
+            self.assertEqual(repeat.json()["user_id"], self.user.id)
+            profile = self.client.get("/api/profile", headers={"Authorization": "Bearer " + repeat.json()["access_token"]})
+            self.assertEqual(profile.json()["full_name"], "Original profile")
+        with self.google_response(**{**claims, "sub": uuid.uuid4().hex}):
+            conflict = self.client.post("/api/auth/google", json={"credential":"another-subject", "password":self.password})
+            self.assertEqual(conflict.status_code, 403)
+        with SessionLocal() as db:
+            row = db.get(User, self.user.id)
+            self.assertEqual(row.google_sub, claims["sub"])
+            self.assertEqual(row.hashed_password, self.password_hash)
+            self.assertTrue(row.email_verified)
+
+    def test_inactive_account_cannot_link_google_even_with_password(self):
+        with SessionLocal() as db:
+            db.get(User, self.user.id).is_active = False
+            db.commit()
+        with self.google_response(email=self.user.email, email_verified=True, aud=main.GOOGLE_CLIENT_ID,
+                                  iss="accounts.google.com", sub=uuid.uuid4().hex, exp=time.time() + 300):
+            response = self.client.post("/api/auth/google", json={"credential":"valid-token", "password":self.password})
+        self.assertEqual(response.status_code, 403)
+        with SessionLocal() as db:
+            self.assertIsNone(db.get(User, self.user.id).google_sub)
+
     def test_profile_roundtrip_and_user_isolation(self):
         response = self.profile(full_name="Audit Candidate", technical_skills=["Python", "SQL"], degree="BSc", career_goals="Build systems")
         self.assertEqual(response.status_code, 200, response.text)
@@ -213,6 +251,33 @@ class BackendHTTPAudit(unittest.TestCase):
     def test_empty_skill_is_rejected(self):
         response = self.post("/api/skills", json={"name": ""})
         self.assertIn(response.status_code, (400, 422), response.text)
+
+    def test_upload_releases_database_connection_during_analysis(self):
+        from sqlalchemy import event
+        from backend.database import engine
+        connections = set()
+
+        def checkout(dbapi_connection, record, proxy):
+            connections.add(id(record))
+
+        def checkin(dbapi_connection, record):
+            connections.discard(id(record))
+
+        captured = []
+        def analyze(path, key):
+            captured.append(len(connections))
+            return main.build_fallback_analysis("Synthetic candidate with Python experience")
+
+        event.listen(engine, "checkout", checkout)
+        event.listen(engine, "checkin", checkin)
+        try:
+            with patch.object(main, "analyze_resume_file", side_effect=analyze):
+                response = self.upload()
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(captured, [0])
+        finally:
+            event.remove(engine, "checkout", checkout)
+            event.remove(engine, "checkin", checkin)
 
     def test_docx_upload_analysis_history_and_ownership(self):
         response = self.upload()

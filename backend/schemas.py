@@ -32,7 +32,8 @@ class UserLogin(BaseModel):
 
 class GoogleAuthRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    credential: str = Field(min_length=1, max_length=16384)
+    credential: str = Field(min_length=1, max_length=16384, repr=False)
+    password: Optional[str] = Field(default=None, min_length=1, max_length=128, repr=False)
 
 
 class UserLoginResponse(BaseModel):

@@ -26,8 +26,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from backend.storage import get_storage, StorageUnavailable
 from backend.uploads import read_validated_upload
-from sqlalchemy import text
-from sqlalchemy.exc import OperationalError
+from sqlalchemy import func, text
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 from pydantic import EmailStr
 import jwt
@@ -194,7 +194,7 @@ def get_current_user(token: Optional[str] = Depends(oauth2_scheme), db: Session 
 def register(user_data: UserRegister, db: Session = Depends(get_db)):
     """Register a new user."""
     # Check if user already exists
-    existing_user = db.query(User).filter(User.email == user_data.email).first()
+    existing_user = db.query(User).filter(func.lower(User.email) == user_data.email.lower()).first()
     if existing_user:
         raise HTTPException(
             status_code=status_codes.HTTP_400_BAD_REQUEST,
@@ -255,7 +255,7 @@ def login(user_data: UserLogin, db: Session = Depends(get_db)):
 
 @app.post("/api/auth/google", response_model=UserLoginResponse)
 def google_auth(auth_data: GoogleAuthRequest, db: Session = Depends(get_db)):
-    """Sign in using Google's verified subject; never link accounts by email."""
+    """Require proof of both identities before linking an existing password account."""
     try:
         identity = verify_google_identity(auth_data.credential, GOOGLE_CLIENT_ID)
     except InvalidGoogleIdentity:
@@ -267,30 +267,39 @@ def google_auth(auth_data: GoogleAuthRequest, db: Session = Depends(get_db)):
 
     email = identity["email"].lower()
     subject = identity["sub"]
-    name = identity.get("name")
     user = db.query(User).filter(User.google_sub == subject).first()
     if not user:
-        existing = db.query(User).filter(User.email == email).first()
-        if existing:
-            raise HTTPException(status_code=409, detail="This email already has an account. Please sign in with your password.")
-        random_pw = secrets.token_urlsafe(32)
-        hashed_pw = hash_password(random_pw)
-        user = User(
-            email=email,
-            hashed_password=hashed_pw,
-            google_sub=subject,
-            email_verified=True,
-        )
-        db.add(user)
-        db.commit()
-        db.refresh(user)
-
-        user_profile = UserProfile(
-            user_id=user.id,
-            full_name=name or email.split("@")[0].title()
-        )
-        db.add(user_profile)
-        db.commit()
+        # Serialize first-time links so two Google identities cannot replace each other.
+        matches = db.query(User).filter(func.lower(User.email) == email).with_for_update().limit(2).all()
+        if len(matches) > 1:
+            raise HTTPException(403, "Multiple accounts match this email. Sign in with your CareerAI password.")
+        if matches:
+            user = matches[0]
+            if not user.is_active:
+                raise HTTPException(403, "Inactive user account")
+            if user.google_sub and user.google_sub != subject:
+                raise HTTPException(403, "This account is already linked to another Google identity.")
+            if not user.google_sub:
+                if auth_data.password is None:
+                    raise HTTPException(409, "Confirm your CareerAI password once to link Google.")
+                if not verify_password(auth_data.password, user.hashed_password):
+                    raise HTTPException(401, "Incorrect CareerAI password. Please try again.")
+                user.google_sub = subject
+                user.email_verified = True
+        else:
+            if auth_data.password is not None:
+                raise HTTPException(403, "The account changed. Please start Google sign-in again.")
+            user = User(email=email, hashed_password=hash_password(secrets.token_urlsafe(32)),
+                        google_sub=subject, email_verified=True)
+            user.profile = UserProfile(full_name=identity.get("name") or email.split("@")[0].title())
+            db.add(user)
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            user = db.query(User).filter(User.google_sub == subject).first()
+            if not user:
+                raise HTTPException(403, "The account changed. Please start Google sign-in again.") from None
 
     if not user.is_active:
         raise HTTPException(status_code=403, detail="Inactive user account")
@@ -368,19 +377,21 @@ def upload_resume(
     db: Session = Depends(get_db)
 ):
     """Upload a resume file and trigger analysis."""
+    user_id = current_user.id
+    # End the read-only authentication transaction before file and network I/O.
+    db.rollback()
     original_name, file_ext, content = read_validated_upload(file)
     secure_filename = f"{uuid.uuid4().hex}.{file_ext}"
     media_type = 'application/pdf' if file_ext == 'pdf' else 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
     storage = get_storage()
-    key = f"{current_user.id}/{secure_filename}"
+    key = f"{user_id}/{secure_filename}"
     try:
         saved_file_path = storage.put(key, content, media_type)
     except StorageUnavailable:
         raise HTTPException(503, 'Resume storage unavailable. Please retry.') from None
 
-    # Create resume record with valid file_path
     resume = Resume(
-        user_id=current_user.id,
+        user_id=user_id,
         filename=secure_filename,
         original_name=original_name,
         file_path=saved_file_path,
@@ -389,10 +400,12 @@ def upload_resume(
         status="processing"
     )
     db.add(resume)
+    db.flush()
+    resume_id = resume.id
+    # Keep the generated fields without refreshing the row after commit.
+    db.expunge(resume)
     db.commit()
-    db.refresh(resume)
-    
-    # Analyze resume
+
     try:
         api_key = GEMINI_API_KEY or os.getenv("GEMINI_API_KEY")
         with tempfile.TemporaryDirectory(prefix='careerai-analysis-') as directory:
@@ -400,44 +413,27 @@ def upload_resume(
             analysis_path.write_bytes(content)
             analysis_result = AnalysisPayload.model_validate(analyze_resume_file(str(analysis_path), api_key)).model_dump()
         
-        analysis = ResumeAnalysis(
-            user_id=current_user.id,
-            resume_id=resume.id,
-            overall_score=analysis_result.get("overall_score"),
-            section_scores=analysis_result.get("section_scores"),
-            detected_mistakes=analysis_result.get("detected_mistakes"),
-            strengths=analysis_result.get("strengths"),
-            weaknesses=analysis_result.get("weaknesses"),
-            suggestions=analysis_result.get("suggestions"),
-            improved_bullets=analysis_result.get("improved_bullets"),
-            section_assessment=analysis_result.get("section_assessment"),
-            source=analysis_result["source"],
-            disclaimer=analysis_result["disclaimer"],
-        )
-        db.add(analysis)
-        db.commit()
-        db.refresh(analysis)
-        
-        # Save individual resume issues
-        mistakes = analysis_result.get("detected_mistakes", [])
-        for mistake in mistakes:
-            issue = ResumeIssue(
-                analysis_id=analysis.id,
+        analysis = ResumeAnalysis(user_id=user_id, resume_id=resume_id, **analysis_result)
+        for mistake in analysis_result["detected_mistakes"] or []:
+            analysis.issues.append(ResumeIssue(
                 category=mistake.get("category", "other"),
                 message=mistake.get("message", ""),
                 severity=mistake.get("severity", "medium"),
                 suggestion=mistake.get("suggestion", "")
-            )
-            db.add(issue)
-        
+            ))
+
+        # Publish the analysis, its issues and the processed state atomically.
         resume.status = "processed"
+        db.add_all([resume, analysis])
+        db.flush()
+        db.expunge(resume)
         db.commit()
-        db.refresh(resume)
-        
-    except Exception as e:
+    except Exception:
         logger.error("Resume analysis failed")
         db.rollback()
-        resume.status = "error"
+        db.query(Resume).filter(
+            Resume.id == resume_id, Resume.user_id == user_id, Resume.status == "processing"
+        ).update({Resume.status: "error"}, synchronize_session=False)
         db.commit()
         raise HTTPException(503, "Resume analysis unavailable. Please retry.") from None
     
@@ -445,9 +441,12 @@ def upload_resume(
 
 @app.get("/api/resumes/{resume_id}/download")
 def download_resume(resume_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    resume = db.query(Resume).filter(Resume.id == resume_id, Resume.user_id == current_user.id).first()
+    resume = db.query(Resume.file_path, Resume.file_type, Resume.filename).filter(
+        Resume.id == resume_id, Resume.user_id == current_user.id
+    ).first()
     if not resume:
         raise HTTPException(404, 'Resume not found')
+    db.rollback()
     try:
         content = get_storage().get(resume.file_path)
     except StorageUnavailable:
@@ -470,19 +469,14 @@ def get_resume_analysis(
     db: Session = Depends(get_db)
 ):
     """Get resume analysis results."""
-    analysis = db.query(ResumeAnalysis).filter(
-        ResumeAnalysis.resume_id == resume_id,
-        ResumeAnalysis.user_id == current_user.id
-    ).first()
-    
-    if not analysis:
-        # Check if the resume exists and belongs to the user
-        resume = db.query(Resume).filter(Resume.id == resume_id, Resume.user_id == current_user.id).first()
-        if not resume:
-            raise HTTPException(
-                status_code=status_codes.HTTP_404_NOT_FOUND,
-                detail="Resume not found"
-            )
+    result = db.query(Resume.id, ResumeAnalysis).outerjoin(
+        ResumeAnalysis,
+        (ResumeAnalysis.resume_id == Resume.id) & (ResumeAnalysis.user_id == Resume.user_id),
+    ).filter(Resume.id == resume_id, Resume.user_id == current_user.id).first()
+    if result is None:
+        raise HTTPException(status_code=status_codes.HTTP_404_NOT_FOUND, detail="Resume not found")
+    _, analysis = result
+    if analysis is None:
         raise HTTPException(
             status_code=status_codes.HTTP_404_NOT_FOUND,
             detail="Analysis not yet ready or failed for this resume"
